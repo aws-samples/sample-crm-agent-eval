@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import shutil
 import sys
 import time
@@ -65,18 +66,42 @@ def test_re_adding_the_teardown_pipe_reds_the_gate_at_that_line(
     assert finding_lines[0].startswith(f"scripts/teardown.sh:{expected_line}: `grep`")
 
 
-def test_shellcheck_does_not_catch_the_mutation(tmp_path: Path) -> None:
-    """Only this gate sees the defect: shellcheck passes the mutated script."""
+SHELLCHECK_SC2337_MIN = (0, 12, 0)
+
+
+def _shellcheck_version(shellcheck: str) -> tuple[int, ...]:
+    result = proc_run.run([shellcheck, "--version"], capture_output=True, text=True, check=True)
+    match = re.search(r"^version:\s*(\d+)\.(\d+)\.(\d+)", result.stdout, re.MULTILINE)
+    assert match is not None, result.stdout
+    return tuple(int(part) for part in match.groups())
+
+
+def test_shellcheck_also_catches_the_mutation_as_sc2337(tmp_path: Path) -> None:
+    """shellcheck >= 0.12 reports SC2337 at the mutated line and passes the tracked script."""
     shellcheck = shutil.which("shellcheck")
     if shellcheck is None:
         pytest.skip("shellcheck not on PATH")
-    mutated = tmp_path / "teardown.sh"
-    mutated.write_text(
-        TEARDOWN_SH.read_text(encoding="utf-8").replace(FIXED_ALB_LINE, BROKEN_ALB_LINE),
-        encoding="utf-8",
-    )
-    result = proc_run.run([shellcheck, str(mutated)], capture_output=True, text=True)
+    version = _shellcheck_version(shellcheck)
+    if version < SHELLCHECK_SC2337_MIN:
+        pytest.skip(f"shellcheck {'.'.join(map(str, version))} predates SC2337 (needs 0.12.0)")
+    source = TEARDOWN_SH.read_text(encoding="utf-8")
+    control = tmp_path / "control" / "teardown.sh"
+    control.parent.mkdir()
+    control.write_text(source, encoding="utf-8")
+    result = proc_run.run([shellcheck, "-f", "gcc", str(control)], capture_output=True, text=True)
     assert result.returncode == 0, result.stdout
+
+    mutated_text = source.replace(FIXED_ALB_LINE, BROKEN_ALB_LINE)
+    mutated = tmp_path / "mutated" / "teardown.sh"
+    mutated.parent.mkdir()
+    mutated.write_text(mutated_text, encoding="utf-8")
+    result = proc_run.run([shellcheck, "-f", "gcc", str(mutated)], capture_output=True, text=True)
+    expected_line = mutated_text.splitlines().index(BROKEN_ALB_LINE) + 1
+    assert result.returncode == 1, result.stdout
+    findings = [line for line in result.stdout.splitlines() if line.strip()]
+    assert len(findings) == 1, result.stdout
+    assert findings[0].startswith(f"{mutated}:{expected_line}:"), result.stdout
+    assert findings[0].endswith("[SC2337]"), result.stdout
 
 
 def test_a_file_without_pipefail_is_not_flagged(

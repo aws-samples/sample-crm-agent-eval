@@ -7,12 +7,12 @@
 
 # ECR Public mirror of the Docker Official Image. Tag must match .python-version; pip must match
 # .gitlab-ci.yml's PIP_VERSION (tests/unit/test_dockerfile_pins.py).
-FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.14.10-slim AS base
+FROM --platform=linux/arm64 public.ecr.aws/docker/library/python:3.14.11-slim AS base
 
-# Upgrades only zlib1g to the Debian security release (CVE-2026-85091); every other package stays as
+# Upgrades only passwd and login.defs to the Debian security release; every other package stays as
 # the pinned base ships it.
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade zlib1g \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends --only-upgrade passwd login.defs \
     && rm -rf /var/lib/apt/lists/*
 
 # Fixed UID/GID for the non-root runtime user.
@@ -26,7 +26,7 @@ WORKDIR /app
 
 # Dependency layer, cached across source-only changes.
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --no-input pip==26.3 \
+RUN pip install --no-cache-dir --no-input pip==26.3.1 \
     && pip install --no-cache-dir --no-input --no-deps -r requirements.txt
 
 # src/providers/capabilities.py reads config/ relative to /app.

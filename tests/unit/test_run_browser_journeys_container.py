@@ -161,7 +161,9 @@ def test_the_container_runs_npm_ci_then_the_pinned_playwright(tmp_path: Path) ->
     run = _run(tmp_path, args=("journeys/01-signin.spec.ts",))
     assert run.argv is not None
     script = run.argv[run.argv.index("-c") + 1]
-    assert script.startswith("npm ci ") and "./node_modules/.bin/playwright test" in script
+    prelude, separator, rest = script.partition("\nnpm ci ")
+    assert separator and prelude == f"export {_JSON_REPORT_ENV} &&", script
+    assert "./node_modules/.bin/playwright test" in rest
     assert run.argv[-1] == "journeys/01-signin.spec.ts"
     assert "npx" not in " ".join(run.argv)
 
@@ -404,13 +406,16 @@ def test_the_checker_imports_only_node_builtins() -> None:
     assert source.splitlines()[1] == "// SPDX-License-Identifier: MIT"
 
 
+#: Like Playwright's JSON reporter, writes a report only to the path `CRM_E2E_JSON_REPORT` names.
 _FAKE_PLAYWRIGHT = """#!/usr/bin/env bash
-if [[ -n "${FAKE_REPORT:-}" ]]; then
-    mkdir -p ../../../results
-    printf '%s' "$FAKE_REPORT" > ../../../results/e2e-browser.json
+if [[ -n "${FAKE_REPORT:-}" && -n "${CRM_E2E_JSON_REPORT:-}" ]]; then
+    mkdir -p "$(dirname "$CRM_E2E_JSON_REPORT")"
+    printf '%s' "$FAKE_REPORT" > "$CRM_E2E_JSON_REPORT"
 fi
 exit "${FAKE_PW_RC:-0}"
 """
+
+_JSON_REPORT_ENV = "CRM_E2E_JSON_REPORT=../../../results/e2e-browser.json"
 
 
 def _container_script(tmp_path: Path) -> list[str]:
@@ -453,6 +458,51 @@ def _run_container_script(
         command, cwd=browser, capture_output=True, text=True, env=env, timeout=60, check=False
     )
     return result.returncode
+
+
+def test_the_container_script_exports_the_json_report_path(tmp_path: Path) -> None:
+    script = _container_script(tmp_path)[2]
+    assert script.startswith(f"export {_JSON_REPORT_ENV} &&"), script
+    assert 'rm -f "$CRM_E2E_JSON_REPORT"' in script
+    assert 'node scripts/check-executed.mjs "$CRM_E2E_JSON_REPORT"' in script
+
+
+def _evaluated_reporter(env: dict[str, str]) -> object:
+    """The `reporter` of `playwright.config.ts` as Node evaluates it under `env`."""
+    if not (BROWSER_DIR / "node_modules" / "@playwright" / "test").is_dir():
+        reason = "tests/e2e/browser/node_modules is absent; run npm ci there"
+        if os.environ.get(_REQUIRE_NODE_ENV_VAR):
+            pytest.fail(f"{_REQUIRE_NODE_ENV_VAR} is set and {reason}")
+        pytest.skip(reason)
+    evaluate = (
+        "const c = (await import(process.argv[1])).default;"
+        " process.stdout.write(JSON.stringify(c.reporter));"
+    )
+    result = proc_run.run(
+        [_node(), "--input-type=module", "-e", evaluate, str(BROWSER_DIR / "playwright.config.ts")],
+        cwd=BROWSER_DIR,
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": os.environ.get("HOME", ""),
+            "CRM_E2E_BASE_URL": "https://example.invalid",
+            **env,
+        },
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_the_config_has_no_json_reporter_without_the_variable() -> None:
+    assert _evaluated_reporter({}) == [["list"]]
+
+
+def test_the_config_writes_the_json_report_to_the_named_path() -> None:
+    reporter = _evaluated_reporter({"CRM_E2E_JSON_REPORT": "/tmp/report.json"})
+    assert reporter == [["list"], ["json", {"outputFile": "/tmp/report.json"}]]
 
 
 def test_the_container_run_fails_when_the_report_executed_nothing(tmp_path: Path) -> None:

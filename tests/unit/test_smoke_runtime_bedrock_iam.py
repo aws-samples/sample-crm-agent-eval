@@ -175,6 +175,12 @@ def test_a_retired_profile_still_in_the_matrix_fails_instead_of_contradicting(
     assert f"retired_profile_not_advertised:{retired}" in failed, failed
 
 
+def test_the_replaced_astra_profile_is_retired() -> None:
+    """GPT-6.2 Astra's profile is a retired deny row, so the deployed role must be denied it."""
+    assert "global.openai.gpt-6.2-astra" in mod.RETIRED_INFERENCE_PROFILES
+    assert "global.openai.gpt-6.3-astra" in mod._intended_profiles()
+
+
 def test_no_retired_profile_is_advertised_by_the_matrix() -> None:
     """The retired constant and the capability matrix are disjoint."""
     assert mod.RETIRED_INFERENCE_PROFILES

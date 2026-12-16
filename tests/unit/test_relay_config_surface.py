@@ -438,7 +438,7 @@ def test_the_retired_key_check_reds_when_terraform_sets_a_retired_key(tmp_path: 
 
 
 def lambda_runtime_major() -> int:
-    """The major version of the `runtime` default in the relay module (`nodejs24.x` -> 24)."""
+    """The major version of the `runtime` default in the relay module (`nodejs26.x` -> 26)."""
     text = RELAY_VARIABLES_TF.read_text(encoding="utf-8")
     match = re.search(r'(?ms)^variable\s+"runtime"\s*\{.*?default\s*=\s*"nodejs(\d+)\.x"', text)
     assert match is not None, (

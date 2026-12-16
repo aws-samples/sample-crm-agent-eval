@@ -25,7 +25,7 @@ ANTHROPIC_UNASSIGNED = "anthropic.claude-opus-5-5"
 OPENAI_SUPERVISOR = "openai.gpt-6.2-sol"
 OPENAI_SUBAGENT = "openai.gpt-6.1-terra"
 OPENAI_TOOL = "openai.gpt-6-luna"
-OPENAI_UNASSIGNED = "openai.gpt-6.2-astra"
+OPENAI_UNASSIGNED = "openai.gpt-6.3-astra"
 
 #: Every model the capability matrix declares with ``family: openai``, read from the file.
 OPENAI_MODEL_IDS: tuple[str, ...] = tuple(
@@ -101,13 +101,13 @@ def test_opus_stays_a_selectable_unassigned_anthropic_model(
 def test_astra_stays_a_selectable_unassigned_openai_model(
     models: dict[str, Any], tier_config: dict[str, Any]
 ) -> None:
-    """GPT-6.2 Astra keeps its matrix entry, home tier supervisor, and no tier assigns it."""
+    """GPT-6.3 Astra keeps its matrix entry, home tier supervisor, and no tier assigns it."""
     entry = models[OPENAI_UNASSIGNED]
     assert entry["family"] == "openai"
     assert entry["tier"] == "supervisor"
-    assert entry["inference_profile"] == "global.openai.gpt-6.2-astra"
+    assert entry["inference_profile"] == "global.openai.gpt-6.3-astra"
     assert entry["context_window_tokens"] == 1050000
-    assert entry["max_output_tokens"] == 128000
+    assert entry["max_output_tokens"] == 130000
     assigned = {tier["model"] for tier in tier_config["families"]["openai"]["tiers"].values()}
     assert OPENAI_UNASSIGNED not in assigned
 
@@ -727,7 +727,7 @@ def test_loader_rejects_a_malformed_assignable_tiers(
 
 
 def test_a_config_only_edit_makes_opus_and_astra_the_supervisor_defaults(tmp_path: Path) -> None:
-    """Making Opus 5.5 and GPT-6.2 Astra the supervisor defaults is three YAML edits, no code change."""
+    """Making Opus 5.5 and GPT-6.3 Astra the supervisor defaults is three YAML edits, no code change."""
     data = yaml.safe_load(MODELS_PATH.read_text(encoding="utf-8"))
     data["families"]["anthropic"]["tiers"]["supervisor"]["model"] = ANTHROPIC_UNASSIGNED
     data["families"]["openai"]["tiers"]["supervisor"]["model"] = OPENAI_UNASSIGNED

@@ -3908,7 +3908,7 @@ data "aws_iam_policy_document" "agentcore_runtime_permissions" {
     resources = concat(
       [for profile in [
         "global.anthropic.claude-opus-5-5",
-        "global.openai.gpt-6.2-astra",
+        "global.openai.gpt-6.3-astra",
       ] : "arn:aws:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:inference-profile/${profile}"],
       ["arn:aws:bedrock:${var.aws_region}:${data.aws_caller_identity.current.account_id}:project/default"],
     )
@@ -3919,8 +3919,8 @@ data "aws_iam_policy_document" "agentcore_runtime_permissions" {
     effect = "Allow"
     actions = ["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"]
     resources = concat(
-      [for model in ["anthropic.claude-opus-5-5", "openai.gpt-6.2-astra"] : "arn:aws:bedrock:::foundation-model/${model}"],
-      [for model in ["anthropic.claude-opus-5-5", "openai.gpt-6.2-astra"] : "arn:aws:bedrock:*::foundation-model/${model}"],
+      [for model in ["anthropic.claude-opus-5-5", "openai.gpt-6.3-astra"] : "arn:aws:bedrock:::foundation-model/${model}"],
+      [for model in ["anthropic.claude-opus-5-5", "openai.gpt-6.3-astra"] : "arn:aws:bedrock:*::foundation-model/${model}"],
     )
     condition {
       test     = "StringEquals"

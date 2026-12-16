@@ -95,12 +95,14 @@ done
 
 # After the run, scripts/check-executed.mjs fails a report that executed nothing or skipped a test
 # outside its ALLOWED_SKIPS; Playwright's own non-zero status is kept. The report is removed first
-# so a run that writes none cannot pass on a previous one.
+# so a run that writes none cannot pass on a previous one. CRM_E2E_JSON_REPORT turns the config's
+# JSON reporter on; without it a run writes no report.
 # shellcheck disable=SC2016  # expanded by the container's bash, not this one
-CONTAINER_SCRIPT='npm ci --no-audit --no-fund && rm -f ../../../results/e2e-browser.json && {
+CONTAINER_SCRIPT='export CRM_E2E_JSON_REPORT=../../../results/e2e-browser.json &&
+npm ci --no-audit --no-fund && rm -f "$CRM_E2E_JSON_REPORT" && {
     rc=0
     ./node_modules/.bin/playwright test "$@" || rc=$?
-    node scripts/check-executed.mjs ../../../results/e2e-browser.json || { [ "$rc" -ne 0 ] || rc=1; }
+    node scripts/check-executed.mjs "$CRM_E2E_JSON_REPORT" || { [ "$rc" -ne 0 ] || rc=1; }
     exit "$rc"
 }'
 DOCKER_ARGS+=("$IMAGE" bash -c "$CONTAINER_SCRIPT" journeys)

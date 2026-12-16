@@ -86,8 +86,8 @@ describe("the package is isolated from frontend/", () => {
     }
   });
 
-  it("targets Node 24 or newer, matching the Lambda managed runtime and above the vitest/vite floor", () => {
-    expect(manifest.engines["node"]).toBe(">=24.0.0");
+  it("targets Node 26 or newer, matching the Lambda managed runtime and above the vitest/vite floor", () => {
+    expect(manifest.engines["node"]).toBe(">=26.0.0");
   });
 });
 

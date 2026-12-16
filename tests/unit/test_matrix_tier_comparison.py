@@ -40,7 +40,7 @@ from eval.matrix import (
 OPUS = "anthropic.claude-opus-5-5"
 SONNET = "anthropic.claude-sonnet-5-5"
 HAIKU = "anthropic.claude-haiku-5-5"
-ASTRA = "openai.gpt-6.2-astra"
+ASTRA = "openai.gpt-6.3-astra"
 SOL = "openai.gpt-6.2-sol"
 
 _ENTRY_KEYS = [
@@ -873,7 +873,7 @@ def test_the_retry_count_is_in_the_json_entry_and_the_csv_columns() -> None:
 #: sha256 of each fixture's ``## Tier comparison summary`` block; the Markdown must stay
 #: byte-identical for identical input.
 _SUMMARY_BLOCK_SHA256 = {
-    "three_arm": "5fe630f72f1365f57ee8a38b85edaa76c4a44bcfe9b2f5ca22c12a60194fe4b3",
+    "three_arm": "0edf486295e949b6377b7a36c6a67b6cfb0e2d6cdf8babb02995bf0bfc92eab1",
     "single_anthropic": "105aa3dcbed67161741c71d0f39f6ff322f21ab00b5e884f87e4bf52425527b7",
     "single_openai_stub": "25f31e2f6756f35aa20e350b5aca1c6cbfc5d0a37858ed60c6812cb1a922bed9",
 }

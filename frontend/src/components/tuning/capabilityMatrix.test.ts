@@ -75,8 +75,8 @@ function rawMatrix() {
           capped_at_when_thinking_disabled: "high",
         },
       },
-      "openai.gpt-6.2-astra": {
-        model_id: "openai.gpt-6.2-astra",
+      "openai.gpt-6.3-astra": {
+        model_id: "openai.gpt-6.3-astra",
         family: "openai",
         tier: "supervisor",
         effort: {
@@ -116,7 +116,7 @@ function rawMatrix() {
         tool: { model_id: "anthropic.claude-haiku-5-5", tuning: { effort: "low" } },
       },
       openai: {
-        supervisor: { model_id: "openai.gpt-6.2-astra", tuning: { effort: "low" } },
+        supervisor: { model_id: "openai.gpt-6.3-astra", tuning: { effort: "low" } },
         subagent: { model_id: "openai.gpt-6.2-sol", tuning: { effort: "medium" } },
         tool: { model_id: "openai.gpt-6-luna", tuning: { effort: "low" } },
       },
@@ -154,7 +154,7 @@ describe("modelFor", () => {
   it("resolves the model assigned to a family's tier", () => {
     const matrix = parseCapabilityMatrix(rawMatrix());
     expect(modelFor(matrix, "anthropic", "tool").modelId).toBe("anthropic.claude-haiku-5-5");
-    expect(modelFor(matrix, "openai", "supervisor").modelId).toBe("openai.gpt-6.2-astra");
+    expect(modelFor(matrix, "openai", "supervisor").modelId).toBe("openai.gpt-6.3-astra");
   });
 });
 
@@ -521,8 +521,8 @@ describe("parseCapabilityMatrix rejects a malformed payload, naming the field", 
     const raw = JSON.parse(JSON.stringify(rawMatrix())) as {
       models: Record<string, Record<string, unknown>>;
     };
-    raw.models["openai.gpt-6.2-astra"][REMOVED_TUNING_PARAMETER] = { supported: true };
-    const model = parseCapabilityMatrix(raw).models["openai.gpt-6.2-astra"];
+    raw.models["openai.gpt-6.3-astra"][REMOVED_TUNING_PARAMETER] = { supported: true };
+    const model = parseCapabilityMatrix(raw).models["openai.gpt-6.3-astra"];
     expect(Object.keys(model ?? {})).not.toContain(REMOVED_TUNING_PARAMETER);
   });
 

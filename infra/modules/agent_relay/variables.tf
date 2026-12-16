@@ -18,7 +18,7 @@ variable "handler" {
 variable "runtime" {
   description = "Lambda runtime identifier. Must be a Node.js runtime, which supports response streaming."
   type        = string
-  default     = "nodejs24.x"
+  default     = "nodejs26.x"
 
   validation {
     condition     = startswith(var.runtime, "nodejs")

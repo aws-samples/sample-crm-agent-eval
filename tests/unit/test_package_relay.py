@@ -38,7 +38,7 @@ REQUIRED_TOOLS = ("node", "npm", "zip", "unzip")
 pytestmark = pytest.mark.xdist_group("relay_npm")
 
 #: Minimum Node major the artefact targets; checked against the `runtime` variable default.
-_MIN_NODE_MAJOR = 24
+_MIN_NODE_MAJOR = 26
 
 
 def _terraform_variable_default(text: str, name: str) -> str:
