@@ -15,7 +15,7 @@ import re
 import warnings
 from collections.abc import AsyncIterator, Awaitable, Coroutine
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Final, TypeVar
 
 import pytest
 
@@ -39,6 +39,12 @@ _EVAL_SFN_TF = _REPO_ROOT / "infra" / "eval_sfn.tf"
 
 #: The outer bound every test runs under; far below the waits a missing deadline would leave.
 _TEST_CAP_SECONDS = 5.0
+
+#: The cap of the tests that fire the deadline mid-turn; wide enough to hold under parallel load.
+_DEADLINE_BUDGET_SECONDS: Final = 0.5
+
+#: Consumer work or a wait that outlasts :data:`_DEADLINE_BUDGET_SECONDS`.
+_OUTLASTS_BUDGET_SECONDS: Final = 2 * _DEADLINE_BUDGET_SECONDS
 
 T = TypeVar("T")
 
@@ -292,7 +298,7 @@ def test_the_timeouts_nest_hard_cancel_then_client_read_then_lambda_then_run_tas
 
 def test_a_wait_cut_by_the_deadline_is_counted_and_named_in_the_exhaustion_report() -> None:
     """An abandoned model wait is counted; the report says its usage is unrecorded."""
-    budget = _budget(0.05)
+    budget = _budget(_DEADLINE_BUDGET_SECONDS)
 
     async def _scenario() -> None:
         assert await _within(_slow("fast", 0.0), budget) == "fast"
@@ -342,13 +348,13 @@ def test_until_deadline_closes_a_stream_left_suspended_between_items() -> None:
         finally:
             closed.append(True)
 
-    budget = _budget(0.05)
+    budget = _budget(_DEADLINE_BUDGET_SECONDS)
 
     async def _collect() -> tuple[list[str], list[bool]]:
         seen: list[str] = []
         async for item in _until(_stream(), budget):
             seen.append(item)
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(_OUTLASTS_BUDGET_SECONDS)
         return seen, list(closed)
 
     seen, closed_when_iteration_ended = _run(_collect())
@@ -362,7 +368,11 @@ def test_a_cut_wait_is_logged_naming_its_tier_and_role(caplog: pytest.LogCapture
         caplog.at_level(logging.WARNING, logger="agents.budget"),
         pytest.raises(DeadlineReachedError),
     ):
-        _run(within_deadline(_slow("late", 60.0), _budget(0.05), tier="tool", role="mutation"))
+        _run(
+            within_deadline(
+                _slow("late", 60.0), _budget(_DEADLINE_BUDGET_SECONDS), tier="tool", role="mutation"
+            )
+        )
     lines = [json.loads(r.message) for r in caplog.records if r.name == "agents.budget"]
     assert lines == [
         {
@@ -408,13 +418,13 @@ def test_until_deadline_counts_a_stream_cut_after_its_first_item_once() -> None:
         yield "a"
         yield "b"
 
-    budget = _budget(0.05)
+    budget = _budget(_DEADLINE_BUDGET_SECONDS)
 
     async def _collect() -> list[str]:
         seen: list[str] = []
         async for item in _until(_two(), budget):
             seen.append(item)
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(_OUTLASTS_BUDGET_SECONDS)
         return seen
 
     assert _run(_collect()) == ["a"]
@@ -469,9 +479,17 @@ def test_within_deadline_on_an_expired_budget_does_not_count_a_metered_call() ->
 
 def test_within_deadline_cut_mid_wait_does_not_count_a_metered_call() -> None:
     """The cap passes during the wait of a call that already reported usage: not counted."""
-    budget = _budget(0.05)
+    budget = _budget(_DEADLINE_BUDGET_SECONDS)
     with pytest.raises(DeadlineReachedError):
-        _run(within_deadline(_slow("x", 1.0), budget, tier="tool", role="research", metered=True))
+        _run(
+            within_deadline(
+                _slow("x", _OUTLASTS_BUDGET_SECONDS),
+                budget,
+                tier="tool",
+                role="research",
+                metered=True,
+            )
+        )
     assert budget.calls_without_usage == 0
 
 
@@ -485,7 +503,7 @@ def test_until_deadline_does_not_count_a_stream_cut_after_a_metered_item(
         yield "usage"
         yield "b"
 
-    budget = _budget(0.05)
+    budget = _budget(_DEADLINE_BUDGET_SECONDS)
 
     async def _collect() -> list[str]:
         seen: list[str] = []
@@ -498,7 +516,7 @@ def test_until_deadline_does_not_count_a_stream_cut_after_a_metered_item(
         )
         async for item in bounded:
             seen.append(item)
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(_OUTLASTS_BUDGET_SECONDS)
         return seen
 
     assert _run(_collect()) == ["usage"]

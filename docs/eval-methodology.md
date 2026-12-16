@@ -506,7 +506,7 @@ standard. The thresholds are:
 
 | Model | Long-context above (prompt tokens) |
 |---|---|
-| GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, GPT-6.2 Astra | 272,000 |
+| GPT-6.2 Sol, GPT-6.1 Terra, GPT-6 Luna, GPT-6.3 Astra | 272,000 |
 | Claude Haiku 5.5 | 100,000 |
 | Claude Sonnet 5.5, Claude Opus 5.5 | none (no long-context tier) |
 
@@ -528,11 +528,11 @@ every tier, so `arm_cost_total` equals the sum of the three tiers' costs in the 
 arm-level keys of those names; `matrix.csv` carries them as the `arm_cost` and
 `arm_long_context_invocation_count` columns.
 
-Rates come from `config/pricing.yaml` (`price_table_version` 1.4.0), global-route on-demand
+Rates come from `config/pricing.yaml` (`price_table_version` 1.5.0), global-route on-demand
 Standard rates for short context, plus the long-context rates and route multipliers above. The
 Anthropic models are read from the AWS Price List
 (`aws pricing get-products --service-code AmazonBedrockFoundationModels`, region us-east-1).
-GPT-6.2 Sol, GPT-6.2 Astra, GPT-6.1 Terra and GPT-6 Luna rates come from their AWS Bedrock model
+GPT-6.2 Sol, GPT-6.3 Astra, GPT-6.1 Terra and GPT-6 Luna rates come from their AWS Bedrock model
 cards (Global CRIS, Standard tier). The file's `sourced_from` and
 `sourced_on` name the exact query and pages.
 To refresh the table, re-read the same sources, transcribe the standard and long-context rates, the
@@ -732,7 +732,7 @@ supervisor and subagent tiers.
 | `anthropic.claude-opus-5-5` | supervisor | 512 |
 | `anthropic.claude-sonnet-5-5` | subagent | 512 |
 | `anthropic.claude-haiku-5-5` | tool | 512 |
-| `openai.gpt-6.2-astra` | supervisor | 1024 |
+| `openai.gpt-6.3-astra` | supervisor | 1024 |
 | `openai.gpt-6.2-sol` | supervisor | 1024 |
 | `openai.gpt-6.1-terra` | subagent | 1024 |
 | `openai.gpt-6-luna` | tool | 1024 |

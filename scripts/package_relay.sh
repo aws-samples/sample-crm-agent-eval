@@ -244,8 +244,8 @@ command -v zip >/dev/null 2>&1 || die "zip is not on PATH"
 [[ -f "${RELAY_DIR}/package-lock.json" ]] || die "no package-lock.json in ${RELAY_DIR}"
 
 node_major="$(node -p 'process.versions.node.split(".")[0]')"
-if [[ "${node_major}" -lt 24 ]]; then
-  die "node ${node_major} is older than the nodejs24.x target runtime (src/relay/package.json engines)"
+if [[ "${node_major}" -lt 26 ]]; then
+  die "node ${node_major} is older than the nodejs26.x target runtime (src/relay/package.json engines)"
 fi
 
 staging_dir="$(mktemp -d "${TMPDIR:-/tmp}/relay-pkg.XXXXXX")"

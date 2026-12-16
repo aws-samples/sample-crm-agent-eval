@@ -19,7 +19,7 @@ baseline](../../../docs/security-baseline.md#h-7). Modules named here:
 |---|---|---|
 | `function_name` | required | also names the role and log group |
 | `handler` | `"index.handler"` | |
-| `runtime` | `"nodejs24.x"` | validated to start with `nodejs`. Python managed runtimes cannot stream a response; a Python value would deploy and buffer |
+| `runtime` | `"nodejs26.x"` | validated to start with `nodejs`. Python managed runtimes cannot stream a response; a Python value would deploy and buffer |
 | `filename` | required | the zip built by `scripts/package_relay.sh` |
 | `source_code_hash` | required | base64 SHA-256 of the zip |
 | `timeout_seconds` | `660` | validated `> 600`, above the 600s chat turn wall clock, so a budget-exhausted turn and a relay timeout are distinguishable |

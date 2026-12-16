@@ -22,6 +22,7 @@ import yaml
 from scripts.smoke import three_tier_chat
 from scripts.smoke.harness import CheckResult, context_for_test
 from scripts.smoke.history_cleanup import HISTORY_ITEMS_DELETED_CHECK
+from scripts.smoke.lambda_actions import seeded_in_scope_account_id
 from scripts.smoke.three_tier_chat import (
     _CACHE_HISTORY_INSTRUCTION,
     _CLOUDTRAIL_MAX_PAGES,
@@ -43,6 +44,7 @@ from scripts.smoke.three_tier_chat import (
     CACHE_HISTORY_TOOL_CALL_REASON,
     CACHE_HISTORY_TURNS,
     CACHE_UNREPORTED_REASON,
+    GLOBAL_TPM_QUOTA_PREFIX,
     HISTORY_FAILURE_EVENTS,
     HISTORY_ITEM_CHECK,
     HISTORY_LOG_CHECK,
@@ -58,6 +60,12 @@ from scripts.smoke.three_tier_chat import (
     OPENAI_ROW_SUFFIX,
     REFUSAL_ERROR_KIND,
     RESOURCE_CLASS,
+    SELECTABLE_ABSENT_REASON,
+    SELECTABLE_FAMILY,
+    SELECTABLE_QUOTA_ZERO_REASON,
+    SELECTABLE_RESOLVED_CHECK,
+    SELECTABLE_SUPERVISOR_TOOL,
+    SELECTABLE_TOOL_CHECK,
     CloudTrailEvent,
     ModelTurnBudget,
     ResumeCursor,
@@ -81,17 +89,24 @@ from scripts.smoke.three_tier_chat import (
     evaluate_history_recall,
     evaluate_omitted_resume_recall,
     evaluate_page_context_refusal,
+    evaluate_selectable_quota,
+    evaluate_selectable_supervisor_turn,
     evaluate_temperature_refusal,
     evaluate_three_tier_attribution,
     evaluate_turn_cost,
     expected_check_count,
     expected_tier_efforts,
     expected_tier_models,
+    global_tpm_quota_name,
     history_code_word,
     history_fact_prompt,
+    is_throttled_turn,
     page_context_for,
     refused_routes,
     select_attribution_mapping,
+    selectable_supervisor_model,
+    selectable_supervisor_prompt,
+    selectable_supervisor_tuning,
     stale_temperature_block,
     tuning_block,
 )
@@ -106,7 +121,12 @@ from agents.runtime_server import _VALIDATION_ERROR_KIND
 from agents.supervisor import DIRECT_TOOL_NAMES
 from crm.store.keys import history_key
 from providers.capabilities import load_capability_matrix
-from providers.tier_tuning import WIRE_SCHEMA_VERSION
+from providers.sdk_transport import render_exhausted_transport_error
+from providers.tier_tuning import WIRE_SCHEMA_VERSION, parse_wire_tuning, resolve_turn
+
+#: The live app-role reader and quota reader, captured before the autouse fixture replaces them.
+_LIVE_APP_ROLE_ACCOUNT = three_tier_chat._live_app_role_account
+_LIVE_QUOTA_VALUE = three_tier_chat._live_quota_value
 
 _ROLE = "crm-agent-eval-runtime-role"
 _ROLE_ARN = f"arn:aws:iam::123456789012:role/{_ROLE}"
@@ -379,6 +399,14 @@ _FAKE_EXPIRES_AT = 50_000
 #: How check 9's turn A states its fact; the fake reads the code word back out of it.
 _FACT_PREFIX = history_fact_prompt("\0").split("\0")[0]
 
+#: How check 10's prompt opens; the fake reads the account id back out of it.
+_SELECT_PREFIX = selectable_supervisor_prompt("\0").split("\0")[0]
+
+
+def _seeded_account(account_id: str) -> dict[str, Any]:
+    """The account row the fake app role and the fake Runtime both return for `account_id`."""
+    return {"account_id": account_id, "name": f"Seeded {account_id}", "annual_revenue": 1200}
+
 
 class _FakeHistoryItems:
     """`HistoryItems` over a dict; `sticky` keys survive `delete`, as a refused delete would."""
@@ -415,6 +443,50 @@ class _FakeProvisioner:
         )
 
 
+class _SelectableFakes:
+    """Check 10's injected seams: its provisioner, tenant seeder and app-role reader."""
+
+    def __init__(self) -> None:
+        self.provisioners: list[_FakeProvisioner] = []
+        self.seeded: list[str] = []
+        self.reads: list[tuple[str, str]] = []
+        self.read_error: Exception | None = None
+        self.quota_reads: list[str] = []
+        self.quota_value: float = 0.0
+        self.quota_error: Exception | None = None
+
+    def provisioner(self, _ctx: object) -> _FakeProvisioner:
+        prov = _FakeProvisioner("token-C")
+        self.provisioners.append(prov)
+        return prov
+
+    def seed(self, prov: _FakeProvisioner) -> None:
+        self.seeded.append(prov.tenant())
+
+    def read(self, _ctx: object, token: str, account_id: str) -> Mapping[str, Any] | None:
+        self.reads.append((token, account_id))
+        if self.read_error is not None:
+            raise self.read_error
+        return _seeded_account(account_id)
+
+    def quota(self, _ctx: object, quota_name: str) -> float:
+        self.quota_reads.append(quota_name)
+        if self.quota_error is not None:
+            raise self.quota_error
+        return self.quota_value
+
+
+@pytest.fixture(autouse=True)
+def selectable_fakes(monkeypatch: pytest.MonkeyPatch) -> _SelectableFakes:
+    """Replace check 10's live defaults so no test reaches Cognito, DynamoDB or Lambda."""
+    fakes = _SelectableFakes()
+    monkeypatch.setattr(three_tier_chat, "_selectable_provisioner", fakes.provisioner)
+    monkeypatch.setattr(three_tier_chat, "_live_seed_tenant", fakes.seed)
+    monkeypatch.setattr(three_tier_chat, "_live_app_role_account", fakes.read)
+    monkeypatch.setattr(three_tier_chat, "_live_quota_value", fakes.quota)
+    return fakes
+
+
 def _priced_frame(
     tuning: Mapping[str, Any], *, cache_read: int = 1024, cache_write: int = 0
 ) -> dict[str, Any]:
@@ -423,6 +495,12 @@ def _priced_frame(
     families = {tier: tiers[tier]["family"] for tier in tiers}
     models = expected_tier_models(families)
     efforts = expected_tier_efforts(families)
+    matrix = load_capability_matrix()
+    for tier, request in tiers.items():
+        chosen = request.get("model")
+        if chosen is not None and chosen != models[tier]:
+            models[tier] = chosen
+            efforts[tier] = str(matrix.models[chosen].effort.default)
     return {
         "kind": "completed",
         "cost_lines": [
@@ -528,7 +606,13 @@ class _StatefulTurns:
         records_history: bool = True,
         history_failure: str | None = None,
         replays_omitted_resume: bool = False,
+        selectable_skips_tool: bool = False,
+        selectable_throttled: bool = False,
+        selectable_wrong_record: bool = False,
     ) -> None:
+        self._selectable_skips_tool = selectable_skips_tool
+        self._selectable_throttled = selectable_throttled
+        self._selectable_wrong_record = selectable_wrong_record
         self._history_failure = history_failure
         self._replays_omitted_resume = replays_omitted_resume
         self._last_by_session: dict[str, TurnResult] = {}
@@ -609,8 +693,40 @@ class _StatefulTurns:
                 RuntimeLogLine(stream=stream, message=json.dumps({"event": self._history_failure}))
             )
         result = _completed(answer, tuning, cache_read=1024 * count, cache_write=256)
+        if prompt.startswith(_SELECT_PREFIX):
+            result = self._selectable(prompt, tuning)
         self._last_by_session[session_id] = result
         return result
+
+    def _selectable(self, prompt: str, tuning: Mapping[str, Any]) -> TurnResult:
+        """Check 10's turn: a `get_account` call on the prompt's account and its result."""
+        account_id = prompt[len(_SELECT_PREFIX) :].split("'")[0]
+        if self._selectable_throttled:
+            return _throttled_turn()
+        if self._selectable_skips_tool:
+            return _completed("I cannot look that up.", tuning)
+        record = _seeded_account(account_id)
+        if self._selectable_wrong_record:
+            record = {**record, "name": "Fabricated Holdings"}
+        return TurnResult(
+            status=200,
+            kinds=("tool_call", "tool_result", "text_delta", "completed"),
+            answer=str(record["name"]),
+            completed=_priced_frame(tuning),
+            tool_calls=(
+                {
+                    "kind": "tool_call",
+                    "tool_name": SELECTABLE_SUPERVISOR_TOOL,
+                    "tool_input": {"account_id": account_id},
+                },
+            ),
+            tool_results=(
+                {
+                    "kind": "tool_result",
+                    "tool_output": {"statusCode": 200, "body": {"account": record, "contacts": []}},
+                },
+            ),
+        )
 
 
 def _history_of(run_turn: object) -> dict[str, dict[str, Any]]:
@@ -1070,7 +1186,7 @@ def test_a_spent_budget_refuses_the_openai_turn_after_check_4(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     allotments = dict(MODEL_TURN_ALLOTMENTS)
-    allotments[RESOURCE_CLASS] -= CACHE_HISTORY_TURNS + HISTORY_RECALL_TURNS + 2
+    allotments[RESOURCE_CLASS] -= CACHE_HISTORY_TURNS + HISTORY_RECALL_TURNS + 3
     monkeypatch.setattr(three_tier_chat, "MODEL_TURN_ALLOTMENTS", allotments)
     turns = _StatefulTurns()
     by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=turns)
@@ -1540,7 +1656,7 @@ def test_a_spent_budget_refuses_the_cache_probe_and_its_page_context_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     allotments = dict(MODEL_TURN_ALLOTMENTS)
-    allotments[RESOURCE_CLASS] -= CACHE_HISTORY_TURNS + HISTORY_RECALL_TURNS + 1
+    allotments[RESOURCE_CLASS] -= CACHE_HISTORY_TURNS + HISTORY_RECALL_TURNS + 2
     monkeypatch.setattr(three_tier_chat, "MODEL_TURN_ALLOTMENTS", allotments)
     turns = _StatefulTurns()
     by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=turns)
@@ -2007,7 +2123,7 @@ def test_every_history_item_the_run_wrote_is_deleted_before_the_users_are_remove
     items = _Ordered(turns.history)
     by_check, provs = _run(events=_ALL_TIER_EVENTS, run_turn=turns, history_items=items)
     assert by_check[HISTORY_ITEMS_DELETED_CHECK] == "pass"
-    written_tenants = {_tenant_of("token-A"), _tenant_of("token-B")}
+    written_tenants = {_tenant_of("token-A"), _tenant_of("token-B"), _tenant_of("token-C")}
     assert {key.split("#")[1] for key in items.deleted} <= written_tenants
     assert any(
         key.startswith(f"history#{_tenant_of('token-A')}#t3-recall-") for key in items.deleted
@@ -2063,7 +2179,7 @@ def test_a_share_without_room_for_all_three_recall_turns_sends_none_of_them(
 
 
 def test_the_share_covers_every_check_and_the_envelope_still_fits() -> None:
-    assert MODEL_TURN_ALLOTMENTS[RESOURCE_CLASS] == 8 + HISTORY_RECALL_TURNS
+    assert MODEL_TURN_ALLOTMENTS[RESOURCE_CLASS] == 8 + HISTORY_RECALL_TURNS + 1
     assert sum(MODEL_TURN_ALLOTMENTS.values()) <= MODEL_TURN_ENVELOPE
 
 
@@ -2396,3 +2512,518 @@ def test_a_write_conflict_in_a_module_stream_fails_the_log_row() -> None:
     )
     assert row.status == "fail"
     assert "history_write_conflict" in row.detail
+
+
+# --- check 10: a selectable openai supervisor calls a tool and returns the app role's row ---
+
+_SELECTABLE = selectable_supervisor_model()
+_ACCOUNT = "acct-eval-smoke-token-C-0001"
+
+
+def test_the_selectable_model_is_an_unassigned_openai_supervisor_from_the_matrix() -> None:
+    matrix = load_capability_matrix()
+    assert _SELECTABLE is not None
+    entry = matrix.models[_SELECTABLE]
+    assert entry.family == SELECTABLE_FAMILY == "openai"
+    assert entry.tier == "supervisor"
+    assert _SELECTABLE not in {a.model_id for a in matrix.tiers["openai"].values()}
+
+
+def test_a_matrix_whose_every_openai_supervisor_is_assigned_selects_none(tmp_path: Path) -> None:
+    models = yaml.safe_load(_MODELS_YAML.read_text(encoding="utf-8"))
+    capabilities = yaml.safe_load((_CONFIG_DIR / "model_capabilities.yaml").read_text("utf-8"))
+    assigned = {tier["model"] for tier in models["families"]["openai"]["tiers"].values()}
+    capabilities["models"] = {
+        model_id: entry
+        for model_id, entry in capabilities["models"].items()
+        if entry["family"] != "openai" or model_id in assigned
+    }
+    capabilities_path = tmp_path / "model_capabilities.yaml"
+    capabilities_path.write_text(yaml.safe_dump(capabilities), encoding="utf-8")
+    matrix = load_capability_matrix(models_path=_MODELS_YAML, capabilities_path=capabilities_path)
+    assert selectable_supervisor_model(matrix) is None
+
+
+def test_the_selectable_tuning_resolves_the_model_on_the_supervisor_tier_only() -> None:
+    assert _SELECTABLE is not None
+    block = selectable_supervisor_tuning(_SELECTABLE)
+    assert block["schema"] == WIRE_SCHEMA_VERSION
+    assert {tier: request["family"] for tier, request in block["tiers"].items()} == dict.fromkeys(
+        _TIER_NAMES, "openai"
+    )
+    matrix = load_capability_matrix()
+    resolved = resolve_turn(matrix, parse_wire_tuning(block, default_source="test"))
+    assert resolved["supervisor"].model.model_id == _SELECTABLE
+    defaults = expected_tier_models(OPENAI_FAMILIES)
+    assert resolved["subagent"].model.model_id == defaults["subagent"]
+    assert resolved["tool"].model.model_id == defaults["tool"]
+
+
+def test_the_selectable_prompt_names_a_supervisor_direct_tool_and_the_account() -> None:
+    assert SELECTABLE_SUPERVISOR_TOOL in DIRECT_TOOL_NAMES
+    prompt = selectable_supervisor_prompt(_ACCOUNT)
+    assert SELECTABLE_SUPERVISOR_TOOL in prompt
+    assert _ACCOUNT in prompt
+
+
+def _selectable_turn(
+    *, calls: bool = True, record: Mapping[str, Any] | None = None, resolved: str | None = None
+) -> TurnResult:
+    """A recorded check-10 stream: a `get_account` call, its result, and a priced frame."""
+    assert _SELECTABLE is not None
+    frame = _priced_frame(selectable_supervisor_tuning(resolved or _SELECTABLE))
+    returned = record if record is not None else _seeded_account(_ACCOUNT)
+    return TurnResult(
+        status=200,
+        kinds=("tool_call", "tool_result", "completed") if calls else ("completed",),
+        answer="ok",
+        completed=frame,
+        tool_calls=(
+            (
+                {
+                    "kind": "tool_call",
+                    "tool_name": SELECTABLE_SUPERVISOR_TOOL,
+                    "tool_input": {"account_id": _ACCOUNT},
+                },
+            )
+            if calls
+            else ()
+        ),
+        tool_results=(
+            (
+                {
+                    "kind": "tool_result",
+                    "tool_output": {"statusCode": 200, "body": {"account": returned}},
+                },
+            )
+            if calls
+            else ()
+        ),
+    )
+
+
+def _selectable_rows(
+    result: TurnResult,
+    app_role: Mapping[str, Any] | None = None,
+    *,
+    error: str = "",
+) -> dict[str, CheckResult]:
+    assert _SELECTABLE is not None
+    rows = evaluate_selectable_supervisor_turn(
+        result,
+        model=_SELECTABLE,
+        account_id=_ACCOUNT,
+        app_role_record=_seeded_account(_ACCOUNT) if app_role is None and not error else app_role,
+        app_role_error=error,
+    )
+    return {row.check: row for row in rows}
+
+
+def test_a_tool_call_returning_the_app_role_row_passes_both_rows() -> None:
+    rows = _selectable_rows(_selectable_turn())
+    assert rows[SELECTABLE_RESOLVED_CHECK].status == "pass"
+    assert rows[SELECTABLE_TOOL_CHECK].status == "pass"
+
+
+def test_a_turn_with_no_tool_call_fails_the_tool_row() -> None:
+    rows = _selectable_rows(_selectable_turn(calls=False))
+    assert rows[SELECTABLE_TOOL_CHECK].status == "fail"
+    assert "no tool_call frame" in rows[SELECTABLE_TOOL_CHECK].detail
+
+
+def test_a_tool_call_on_another_account_fails_the_tool_row() -> None:
+    turn = _selectable_turn()
+    other = TurnResult(
+        status=turn.status,
+        kinds=turn.kinds,
+        answer=turn.answer,
+        completed=turn.completed,
+        tool_calls=(
+            {"kind": "tool_call", "tool_name": "get_account", "tool_input": {"account_id": "x"}},
+        ),
+        tool_results=turn.tool_results,
+    )
+    assert _selectable_rows(other)[SELECTABLE_TOOL_CHECK].status == "fail"
+
+
+def test_a_returned_record_unlike_the_app_role_row_fails_the_tool_row() -> None:
+    wrong = {**_seeded_account(_ACCOUNT), "name": "Fabricated Holdings"}
+    rows = _selectable_rows(_selectable_turn(record=wrong))
+    assert rows[SELECTABLE_TOOL_CHECK].status == "fail"
+    assert "equals the app-role row" in rows[SELECTABLE_TOOL_CHECK].detail
+
+
+def test_a_failed_app_role_read_fails_the_tool_row_and_names_the_error() -> None:
+    rows = _selectable_rows(_selectable_turn(), error="AccessDeniedException: no")
+    assert rows[SELECTABLE_TOOL_CHECK].status == "fail"
+    assert "AccessDeniedException" in rows[SELECTABLE_TOOL_CHECK].detail
+
+
+def test_an_app_role_row_for_another_account_fails_the_tool_row() -> None:
+    rows = _selectable_rows(_selectable_turn(), {**_seeded_account("acct-other"), "x": 1})
+    assert rows[SELECTABLE_TOOL_CHECK].status == "fail"
+
+
+def test_a_supervisor_resolved_on_the_default_model_fails_the_resolved_row() -> None:
+    default = expected_tier_models(OPENAI_FAMILIES)["supervisor"]
+    rows = _selectable_rows(_selectable_turn(resolved=default))
+    assert rows[SELECTABLE_RESOLVED_CHECK].status == "fail"
+    assert rows[SELECTABLE_TOOL_CHECK].status == "pass"
+
+
+def test_no_completed_frame_fails_both_rows() -> None:
+    turn = _selectable_turn()
+    bare = TurnResult(
+        status=200,
+        kinds=("tool_call", "tool_result"),
+        answer="",
+        tool_calls=turn.tool_calls,
+        tool_results=turn.tool_results,
+    )
+    rows = _selectable_rows(bare)
+    assert {row.status for row in rows.values()} == {"fail"}
+
+
+def test_the_happy_path_runs_check_10_as_a_seeded_third_user_and_cleans_it_up(
+    selectable_fakes: _SelectableFakes,
+) -> None:
+    turns = _StatefulTurns()
+    by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=turns)
+    assert by_check[SELECTABLE_RESOLVED_CHECK] == "pass"
+    assert by_check[SELECTABLE_TOOL_CHECK] == "pass"
+    (prov,) = selectable_fakes.provisioners
+    assert selectable_fakes.seeded == [prov.tenant()]
+    assert prov.cleaned_up
+    account = seeded_in_scope_account_id(prov.tenant())
+    assert selectable_fakes.reads == [("token-C", account)]
+    assert selectable_supervisor_prompt(account) in turns.prompts
+    assert _SELECTABLE is not None
+    assert selectable_supervisor_tuning(_SELECTABLE) in turns.tunings
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [_StatefulTurns(selectable_skips_tool=True), _StatefulTurns(selectable_wrong_record=True)],
+)
+def test_a_runtime_that_skips_or_fabricates_the_tool_result_fails_end_to_end(
+    turns: _StatefulTurns,
+) -> None:
+    by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=turns)
+    assert by_check[SELECTABLE_TOOL_CHECK] == "fail"
+    assert by_check[HISTORY_RECALL_CHECK] == "pass"
+
+
+def test_a_failing_app_role_read_fails_end_to_end_and_still_cleans_up(
+    selectable_fakes: _SelectableFakes,
+) -> None:
+    selectable_fakes.read_error = RuntimeError("get_account FunctionError=Unhandled")
+    by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=_StatefulTurns())
+    assert by_check[SELECTABLE_TOOL_CHECK] == "fail"
+    assert all(p.cleaned_up for p in selectable_fakes.provisioners)
+
+
+def test_a_matrix_without_a_selectable_model_defers_both_rows_and_sends_no_turn(
+    monkeypatch: pytest.MonkeyPatch, selectable_fakes: _SelectableFakes
+) -> None:
+    monkeypatch.setattr(three_tier_chat, "selectable_supervisor_model", lambda: None)
+    turns = _StatefulTurns()
+    provs: list[_FakeProvisioner] = []
+    tokens = iter(["token-A", "token-B"])
+
+    def factory(_ctx: object) -> _FakeProvisioner:
+        provs.append(_FakeProvisioner(next(tokens)))
+        return provs[-1]
+
+    ticks = iter(range(1000, 1_000_000, 1000))
+    rows = list(
+        checks(
+            context_for_test(outputs={"agentcore_runtime_role_arn": _ROLE_ARN}, clients={}),
+            provisioner_factory=factory,
+            run_turn=turns,
+            cloudtrail_lookup=lambda _c, _s, _e: _ALL_TIER_EVENTS,
+            clock=lambda: float(next(ticks)),
+            sleeper=lambda _s: None,
+            history_items=lambda _c: _FakeHistoryItems(turns.history),
+            runtime_logs=lambda _c, _s, _e: list(turns.log_lines),
+        )
+    )
+    by_check = {row.check: row for row in rows}
+    for check in (SELECTABLE_RESOLVED_CHECK, SELECTABLE_TOOL_CHECK):
+        assert by_check[check].status == "defer"
+        assert by_check[check].defer_reason == SELECTABLE_ABSENT_REASON
+    assert not any(p.startswith(_SELECT_PREFIX) for p in turns.prompts)
+    assert selectable_fakes.provisioners == []
+    assert by_check[HISTORY_RECALL_CHECK].status == "pass"
+    assert by_check["model_backed_turns_within_envelope"].status == "pass"
+
+
+def test_the_floor_counts_both_check_10_rows() -> None:
+    floor = expected_check_count(context_for_test(outputs={}, clients={}))
+    assert "selectable supervisor" in floor.basis
+
+
+def test_the_live_turn_records_tool_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    frames = [
+        {"kind": "tool_call", "tool_name": "get_account", "tool_input": {"account_id": "a"}},
+        {"kind": "tool_result", "tool_output": {"body": {"account": {"account_id": "a"}}}},
+        {"kind": "completed", "text": "done"},
+    ]
+    stream = "".join(f"data: {json.dumps(f)}\n\n" for f in frames).encode("utf-8")
+
+    class _Response:
+        status = 200
+
+        def __init__(self) -> None:
+            self._body = io.BytesIO(stream)
+
+        def read1(self, size: int) -> bytes:
+            return self._body.read(size)
+
+        def __enter__(self) -> _Response:
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(three_tier_chat, "open_https", lambda _r, **_kw: _Response())
+    ctx = context_for_test(
+        outputs={"cloudfront_domain_name": "d.example.test", "agentcore_runtime_arn": "arn:x"},
+        clients={},
+    )
+    result = _live_run_turn(ctx, "t", "s" * 40, "p", tuning_block(OPENAI_FAMILIES))
+    assert [c["tool_name"] for c in result.tool_calls] == ["get_account"]
+    assert result.tool_results[0]["tool_output"]["body"]["account"] == {"account_id": "a"}
+    assert result.kinds == ("tool_call", "tool_result", "completed")
+
+
+class _FakeLambda:
+    def __init__(self, payload: Mapping[str, Any], function_error: str | None = None) -> None:
+        self.payload = payload
+        self.function_error = function_error
+        self.calls: list[dict[str, Any]] = []
+
+    def invoke(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        response: dict[str, Any] = {"Payload": io.BytesIO(json.dumps(self.payload).encode())}
+        if self.function_error:
+            response["FunctionError"] = self.function_error
+        return response
+
+
+_CLAIMS = {
+    "custom:rep_id": "smoke-rep",
+    "custom:tenant": "eval-smoke-x",
+    "custom:book": "acct-eval-smoke-x-0001",
+    "custom:full_visibility": "false",
+    "sub": "not-forwarded",
+}
+
+
+def _live_read(monkeypatch: pytest.MonkeyPatch, client: _FakeLambda) -> Mapping[str, Any] | None:
+    import scripts.smoke_agent_stream as stream_module
+
+    monkeypatch.setattr(stream_module, "token_claims", lambda _ctx, _token: dict(_CLAIMS))
+    ctx = context_for_test(outputs={}, clients={"lambda": client})
+    account_id = "acct-eval-smoke-x-0001"
+    return _LIVE_APP_ROLE_ACCOUNT(ctx, "fake-access-token", account_id)
+
+
+def test_the_live_app_role_read_invokes_get_account_with_the_users_forwarded_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    row = {"account_id": "acct-eval-smoke-x-0001", "name": "n"}
+    client = _FakeLambda({"statusCode": 200, "body": {"account": row, "contacts": []}})
+    assert _live_read(monkeypatch, client) == row
+    (call,) = client.calls
+    assert call["FunctionName"].endswith("get_account")
+    event = json.loads(call["Payload"])
+    assert event["account_id"] == "acct-eval-smoke-x-0001"
+    identity = event["_agent_identity"]
+    assert identity["principal_type"] == "user"
+    assert identity["claims"] == {k: v for k, v in _CLAIMS.items() if k.startswith("custom:")}
+    assert set(event) == {"account_id", "_agent_identity"}
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        _FakeLambda({"errorType": "AccessDeniedException"}, function_error="Unhandled"),
+        _FakeLambda({"statusCode": 403, "body": {"error": {"code": "scope_denied"}}}),
+    ],
+)
+def test_the_live_app_role_read_raises_on_a_function_error_or_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, client: _FakeLambda
+) -> None:
+    with pytest.raises(RuntimeError):
+        _live_read(monkeypatch, client)
+
+
+# --- check 10: a throttled selectable-model turn defers only under a zero account quota ---
+
+
+class APIStatusError(Exception):
+    """Named like the vendor SDKs' status error, which the transport renders by name and status."""
+
+    def __init__(self, status_code: int) -> None:
+        super().__init__(status_code)
+        self.status_code = status_code
+
+
+def _model_failure(message: str) -> TurnResult:
+    """A turn the Runtime ended with one `model_failure` error frame and no completed frame."""
+    return TurnResult(
+        status=200,
+        kinds=("error",),
+        answer="",
+        error={"kind": "error", "error_kind": "model_failure", "error_message": message},
+    )
+
+
+def _throttled_turn() -> TurnResult:
+    """The error frame a 429 the SDK retried to exhaustion becomes, rendered by the transport."""
+    return _model_failure(render_exhausted_transport_error(APIStatusError(429)))
+
+
+def _quota_rows(value: float | None, error: str = "") -> dict[str, CheckResult]:
+    assert _SELECTABLE is not None
+    rows = evaluate_selectable_quota(
+        _throttled_turn(),
+        model=_SELECTABLE,
+        quota_name=global_tpm_quota_name(_SELECTABLE),
+        quota_value=value,
+        quota_error=error,
+    )
+    return {row.check: row for row in rows}
+
+
+def test_the_quota_name_is_derived_from_the_model_id() -> None:
+    assert global_tpm_quota_name("openai.gpt-9.9-nova") == (
+        "Global cross-region model inference tokens per minute for GPT-9.9 Nova"
+    )
+    assert global_tpm_quota_name("openai.gpt-6-luna").endswith(" for GPT-6 Luna")
+    assert _SELECTABLE is not None
+    assert global_tpm_quota_name(_SELECTABLE).startswith(GLOBAL_TPM_QUOTA_PREFIX + "GPT-")
+
+
+def test_the_transport_rendering_of_a_429_is_a_throttled_turn() -> None:
+    assert is_throttled_turn(_throttled_turn())
+    assert is_throttled_turn(_model_failure("ThrottlingException: Too many tokens"))
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        _model_failure(render_exhausted_transport_error(APIStatusError(503))),
+        _model_failure("The assistant could not complete this turn."),
+        TurnResult(
+            status=200,
+            kinds=("error",),
+            answer="",
+            error={
+                "kind": "error",
+                "error_kind": "tool_failure",
+                "error_message": render_exhausted_transport_error(APIStatusError(429)),
+            },
+        ),
+        _completed("ok", tuning_block(OPENAI_FAMILIES)),
+    ],
+    ids=["status-503", "generic-model-failure", "tool-failure-kind", "completed"],
+)
+def test_anything_but_a_throttled_model_failure_is_not_a_throttled_turn(result: TurnResult) -> None:
+    assert not is_throttled_turn(result)
+
+
+def test_a_throttled_turn_under_a_zero_quota_defers_both_rows_naming_the_quota() -> None:
+    rows = _quota_rows(0.0)
+    assert _SELECTABLE is not None
+    for check in (SELECTABLE_RESOLVED_CHECK, SELECTABLE_TOOL_CHECK):
+        assert rows[check].status == "defer"
+        assert rows[check].defer_reason == SELECTABLE_QUOTA_ZERO_REASON
+        assert global_tpm_quota_name(_SELECTABLE) in rows[check].detail
+        assert "= 0.0" in rows[check].detail
+
+
+def test_a_throttled_turn_under_a_non_zero_quota_fails_both_rows() -> None:
+    rows = _quota_rows(10_000_000.0)
+    assert {row.status for row in rows.values()} == {"fail"}
+    assert all("non-zero" in row.detail for row in rows.values())
+
+
+def test_a_failed_quota_lookup_fails_both_rows_and_names_the_error() -> None:
+    rows = _quota_rows(None, error="AccessDeniedException")
+    assert {row.status for row in rows.values()} == {"fail"}
+    assert all("AccessDeniedException" in row.detail for row in rows.values())
+
+
+def test_a_zero_quota_end_to_end_defers_and_reads_the_derived_quota(
+    selectable_fakes: _SelectableFakes,
+) -> None:
+    by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=_StatefulTurns(selectable_throttled=True))
+    assert by_check[SELECTABLE_RESOLVED_CHECK] == "defer"
+    assert by_check[SELECTABLE_TOOL_CHECK] == "defer"
+    assert _SELECTABLE is not None
+    assert selectable_fakes.quota_reads == [global_tpm_quota_name(_SELECTABLE)]
+    assert selectable_fakes.reads == []
+    assert all(p.cleaned_up for p in selectable_fakes.provisioners)
+    assert by_check[HISTORY_RECALL_CHECK] == "pass"
+
+
+@pytest.mark.parametrize("cell", ["non-zero", "lookup-error"])
+def test_a_throttled_turn_without_a_zero_quota_fails_end_to_end(
+    selectable_fakes: _SelectableFakes, cell: str
+) -> None:
+    if cell == "non-zero":
+        selectable_fakes.quota_value = 2_000_000.0
+    else:
+        selectable_fakes.quota_error = RuntimeError("expected one quota, found 0")
+    by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=_StatefulTurns(selectable_throttled=True))
+    assert by_check[SELECTABLE_RESOLVED_CHECK] == "fail"
+    assert by_check[SELECTABLE_TOOL_CHECK] == "fail"
+
+
+def test_an_unthrottled_turn_never_reads_the_quota(selectable_fakes: _SelectableFakes) -> None:
+    by_check, _ = _run(events=_ALL_TIER_EVENTS, run_turn=_StatefulTurns())
+    assert by_check[SELECTABLE_TOOL_CHECK] == "pass"
+    assert selectable_fakes.quota_reads == []
+
+
+class _FakeServiceQuotas:
+    def __init__(self, pages: list[list[dict[str, Any]]]) -> None:
+        self.pages = pages
+        self.requests: list[dict[str, Any]] = []
+
+    def list_service_quotas(self, **kwargs: Any) -> dict[str, Any]:
+        self.requests.append(kwargs)
+        index = int(kwargs.get("NextToken", "0"))
+        response: dict[str, Any] = {"Quotas": self.pages[index]}
+        if index + 1 < len(self.pages):
+            response["NextToken"] = str(index + 1)
+        return response
+
+
+_NAME = "Global cross-region model inference tokens per minute for GPT-9.9 Nova"
+
+
+def _quota(name: str, value: float) -> dict[str, Any]:
+    return {"QuotaName": name, "QuotaCode": "L-EXAMPLE", "Value": value}
+
+
+def test_the_live_quota_reader_follows_pages_and_matches_the_exact_name() -> None:
+    client = _FakeServiceQuotas(
+        [
+            [_quota("Cross-region model inference tokens per minute for GPT-9.9 Nova", 5.0)],
+            [_quota(_NAME, 0.0)],
+        ]
+    )
+    ctx = context_for_test(outputs={}, clients={"service-quotas": client})
+    assert _LIVE_QUOTA_VALUE(ctx, _NAME) == 0.0
+    assert all(r["ServiceCode"] == "bedrock" for r in client.requests)
+    assert len(client.requests) == 2
+
+
+@pytest.mark.parametrize("matches", [0, 2])
+def test_the_live_quota_reader_raises_unless_exactly_one_quota_matches(matches: int) -> None:
+    client = _FakeServiceQuotas([[_quota(_NAME, 0.0)] * matches])
+    ctx = context_for_test(outputs={}, clients={"service-quotas": client})
+    with pytest.raises(RuntimeError):
+        _LIVE_QUOTA_VALUE(ctx, _NAME)

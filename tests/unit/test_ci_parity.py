@@ -2110,24 +2110,33 @@ def test_gitlab_node_is_a_digest_verified_release_on_the_relay_runtime_major() -
 _NODE_TARBALL_APT_LIBS = frozenset({"libatomic1"})
 
 
-def _frontend_missing_node_libs(doc: dict[str, Any]) -> set[str]:
-    """Node runtime libraries no `apt-get install` in the GitLab frontend job provides."""
-    job = _ci_jobs_from_doc(doc)["frontend"]
-    installed: set[str] = set().union(*_apt_install_sets(job))
-    return set(_NODE_TARBALL_APT_LIBS - installed)
+def _node_tarball_jobs_missing_libs(doc: dict[str, Any]) -> dict[str, set[str]]:
+    """`{job: missing libs}` for every GitLab job that downloads the Node release tarball."""
+    return {
+        name: set(_NODE_TARBALL_APT_LIBS - set().union(*_apt_install_sets(job)))
+        for name, job in _ci_jobs_from_doc(doc).items()
+        if any(_NODE_RELEASE_HOST in scalar for scalar in _yaml_scalars(job))
+    }
 
 
-def test_gitlab_frontend_job_installs_the_libraries_the_node_tarball_needs() -> None:
+def test_every_gitlab_job_installing_the_node_tarball_installs_its_libraries() -> None:
     """The pinned Node binary cannot start on the python slim image without `libatomic1`."""
-    assert _frontend_missing_node_libs(_gitlab_doc()) == set()
+    missing = _node_tarball_jobs_missing_libs(_gitlab_doc())
+    assert set(missing) == {"verify", "frontend", "sca"}, (
+        f"the Node-tarball job set changed: {sorted(missing)}"
+    )
+    assert all(not libs for libs in missing.values()), missing
 
     text = GITLAB_CI_PATH.read_text(encoding="utf-8")
-    anchor = "curl ca-certificates libatomic1"
-    assert text.count(anchor) == 1, "the frontend apt line is not where this control expects it"
-    dropped = yaml.safe_load(text.replace(anchor, "curl ca-certificates"))
-    assert _frontend_missing_node_libs(dropped) == {"libatomic1"}, (
-        "a frontend job without libatomic1 went unseen"
-    )
+    for anchor, job in (
+        ("socat ca-certificates gnupg libatomic1", "verify"),
+        ("make git xz-utils curl ca-certificates libatomic1", "frontend"),
+        ("ca-certificates curl libatomic1 xz-utils", "sca"),
+    ):
+        assert text.count(anchor) == 1, f"the {job} apt line is not where this control expects it"
+        dropped = yaml.safe_load(text.replace(anchor, anchor.replace(" libatomic1", "")))
+        reds = {name for name, libs in _node_tarball_jobs_missing_libs(dropped).items() if libs}
+        assert reds == {job}, f"dropping libatomic1 from {job} reddened {sorted(reds)}"
 
 
 def test_gitlab_frontend_node_is_a_digest_verified_release_asserted_against_nvmrc() -> None:

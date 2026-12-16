@@ -41,10 +41,10 @@ git config core.hooksPath githooks                      # or: pre-commit install
 - Figures under `docs/figures/` are drawn and exported with draw.io desktop 32.6.10 (Homebrew
   cask `drawio`, whose CLI is `drawio`), using `drawio -x -f svg --embed-svg-images --theme light`;
   see [`docs/figures/README.md`](figures/README.md).
-- Security-relevant pins: `cryptography` 50.0.2, `PyJWT` 2.15.1, `urllib3` 2.8.0 and
-  `pytest` 9.1.1 (`requirements.txt`); `vite` 8.3.8 and `tailwindcss` 4.3.5 (`frontend/package.json`;
+- Security-relevant pins: `cryptography` 51.0.1, `PyJWT` 2.15.1, `urllib3` 2.8.0 and
+  `pytest` 9.2.0 (`requirements.txt`); `vite` 8.4.3 and `tailwindcss` 4.3.5 (`frontend/package.json`;
   Tailwind 4 needs Safari 16.4, Chrome 111 or Firefox 128, see [`frontend/README.md`](../frontend/README.md)); `hashicorp/aws`
-  6.73.0 (exact constraint) and `hashicorp/null` 3.3.2 (lock file only; no version constraint), in
+  6.75.0 (exact constraint) and `hashicorp/null` 3.3.2 (lock file only; no version constraint), in
   `infra/.terraform.lock.hcl`.
 
 ## Running tests
@@ -71,7 +71,7 @@ npm run lint
 npm run build
 ```
 
-Relay (`cd src/relay`, Node 24 or later): `npm run gen:types`, `npm run typecheck`, `npm run test`,
+Relay (`cd src/relay`, Node 26 or later): `npm run gen:types`, `npm run typecheck`, `npm run test`,
 `npm run build`.
 
 Browser journeys (`cd tests/e2e/browser`). Use the pinned local binaries, because `npx tsc` can
@@ -238,6 +238,53 @@ pull requests. `.github/workflows/browser-journeys.yml` is started manually and 
 journeys against a deployed dev stack.
 `tests/unit/test_ci_parity.py` holds the workflow's gate set equal to the `Makefile`'s. See
 [`.github/workflows/README.md`](../.github/workflows/README.md).
+
+### Running CI locally
+
+Run both pipelines against a fresh clone of the exact commit you will push
+(`git clone --no-local <repo> <dir>`, then check out the commit and confirm `git rev-parse HEAD`). A
+working tree carries gitignored and untracked files that CI never sees. Unset every `AWS_*` variable
+first.
+
+**GitLab (`.gitlab-ci.yml`).** Run each job (`verify`, `frontend`, `sca`) in its own container from
+the job's `image:`, executing the job's script as written. Match the platform to the job's runner.
+`verify` is tagged `arch:arm64`, so run it natively on arm64 (`--platform linux/arm64`). `frontend`
+and `sca` carry no architecture tag, so run them as `linux/amd64`.
+
+`verify` also needs its pinned `amazon/dynamodb-local` service. Its `before_script` starts a `socat`
+bridge from `127.0.0.1:8000` to the host `dynamodb-local`. So put the job container and the service
+container on one user-defined Docker network (`docker network create`). Start the service with
+`--network-alias dynamodb-local`, and keep port 8000 free inside the job container.
+
+Give each container a fixed CPU and memory limit, for example `--cpus 6 --memory 7g`. Without a
+limit, the xdist worker count is derived from every host core, and the unit suite can run out of
+memory.
+
+**GitHub Actions (`.github/workflows/verify.yml`) with [act](https://github.com/nektos/act).** Use
+`-P ubuntu-24.04=catthehacker/ubuntu:act-24.04 --container-architecture linux/amd64` and the
+`pull_request` event; the workflow's other trigger, a push to `main`, runs the same jobs. Run all
+three jobs, `verify`, `frontend` and `sca`, one at a time with `-j <job>`. Four runner-side options are needed on an arm64 host, and none of them edits the
+workflow:
+
+- **Free port 8000 first.** A host DynamoDB Local started by `scripts/run_local_dynamodb.sh start`
+  holds the port, so the `dynamodb-local` service cannot bind. Stop it before the run. It is a `--rm`
+  container, so afterwards bring it back with `scripts/run_local_dynamodb.sh start`, not
+  `docker start`.
+- **`--env PATH=<the image's PATH>`.** Some Docker image stores give act an empty image environment.
+  Node-based actions then lose `node` after they add to the path.
+- **`--container-options "--cpuset-cpus=0-3 --memory=7g"`.** This pins the job to four cores, so
+  the derived `PYTEST_WORKERS` is the floor of 4 rather than one per host core.
+- **The service working directory.** act overrides the working directory of the `dynamodb-local`
+  service container, so the image's `DynamoDBLocal.jar` is unreachable and the service exits. In a
+  scratch copy of `verify.yml` only, add `options: --workdir /home/dynamodblocal` to that service,
+  and run act against the copy. Never commit this shim. A hosted runner does not need it.
+
+`browser-journeys.yml` is `workflow_dispatch` and billable, so it gets only `act -n` (a dry run)
+locally. Its real entry point is `scripts/run_browser_journeys_container.sh` against a deployed dev
+stack (see [`runbook.md`](runbook.md)).
+
+A local act run is a rehearsal. The hosted GitHub Actions run after the push is the authoritative
+GitHub-side result.
 
 ## Contributor rules
 

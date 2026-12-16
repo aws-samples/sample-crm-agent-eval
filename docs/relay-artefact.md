@@ -136,7 +136,7 @@ was applied". Exit `3` has its own fatal branch on the deploy path. Neither guar
 | `package_relay.sh`: *no index.js at the archive root* | The handler did not compile, or staging flattened wrongly. Lambda cannot resolve `index.handler` |
 | `ERR_MODULE_NOT_FOUND` from the import probe | A production dependency is missing. Usually `--skip-install` against a stale or dev-only `node_modules` |
 | `does not declare "type": "module"` | The staged `package.json` lost its `type` field |
-| `node <major> is older than the nodejs24.x target runtime` | Host Node predates the deployed runtime family |
+| `node <major> is older than the nodejs26.x target runtime` | Host Node predates the deployed runtime family |
 
 ## Tests
 
@@ -149,7 +149,7 @@ a missing or `type`-less `package.json`, a changed/added/removed input, an unman
 malformed manifest, and an absent source tree. `test_deploy_script.py` asserts wiring and ordering
 only. `test_package_relay.py` runs real `npm ci` installs and is the slowest file in `tests/unit`.
 
-**Limit.** The import probe runs on the host's Node, not on `nodejs24.x`. It proves import
+**Limit.** The import probe runs on the host's Node, not on `nodejs26.x`. It proves import
 resolution, the dependency closure and the export's shape, not version-conditional behaviour on the
 deployed runtime. Streaming behaviour is verified only against a deployed stack.
 

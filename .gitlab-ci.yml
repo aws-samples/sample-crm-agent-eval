@@ -1,7 +1,7 @@
 # Runs `make verify` -- the offline aggregate gate: lint, typecheck, unit, stub, integration,
 # relay, gates, shellcheck. No AWS credential and no cost.
 # Tag must match the interpreter in .python-version.
-image: python:3.14.10-slim
+image: python:3.14.11-slim
 
 stages:
   - verify
@@ -13,20 +13,20 @@ variables:
   LC_ALL: "C.UTF-8"
   DEBIAN_FRONTEND: "noninteractive"
   # Installed into each job's .venv before the lock.
-  PIP_VERSION: "26.3"
+  PIP_VERSION: "26.3.1"
 
 # Base packages both jobs install.
 .apt_deps: &apt_deps
   - apt-get update -qq
   - apt-get install -y -qq --no-install-recommends
-    make git jq zip unzip curl xz-utils socat ca-certificates gnupg
+    make git jq zip unzip curl xz-utils socat ca-certificates gnupg libatomic1
 
 # The frontend's pinned Node release, shared by the frontend and sca jobs.
 .frontend_node_variables: &frontend_node_variables
   # Must equal frontend/.nvmrc.
-  FRONTEND_NODE_VERSION: "26.13.1"
-  FRONTEND_NODE_SHA256_X64: "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864"  # pragma: allowlist secret
-  FRONTEND_NODE_SHA256_ARM64: "89e1853138db51e8b82d3e98ba9c0d3f2956a28e5e55ea1b7e12d25aae92d5dd"  # pragma: allowlist secret
+  FRONTEND_NODE_VERSION: "26.15.0"
+  FRONTEND_NODE_SHA256_X64: "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"  # pragma: allowlist secret
+  FRONTEND_NODE_SHA256_ARM64: "9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"  # pragma: allowlist secret
 
 .frontend_node_install: &frontend_node_install
   - |
@@ -78,13 +78,13 @@ verify:
     GITLEAKS_VERSION: "8.30.1"
     GITLEAKS_SHA256_X64: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"  # pragma: allowlist secret
     GITLEAKS_SHA256_ARM64: "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"  # pragma: allowlist secret
-    SHELLCHECK_VERSION: "0.11.0"
-    SHELLCHECK_SHA256_X86_64: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198"  # pragma: allowlist secret
-    SHELLCHECK_SHA256_AARCH64: "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"  # pragma: allowlist secret
+    SHELLCHECK_VERSION: "0.12.0"
+    SHELLCHECK_SHA256_X86_64: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754"  # pragma: allowlist secret
+    SHELLCHECK_SHA256_AARCH64: "ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491"  # pragma: allowlist secret
     # Major must equal the relay Lambda runtime in infra/modules/agent_relay/variables.tf.
-    NODE_VERSION: "24.22.3"
-    NODE_SHA256_X64: "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb"  # pragma: allowlist secret
-    NODE_SHA256_ARM64: "6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c"  # pragma: allowlist secret
+    NODE_VERSION: "26.15.0"
+    NODE_SHA256_X64: "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6"  # pragma: allowlist secret
+    NODE_SHA256_ARM64: "9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af"  # pragma: allowlist secret
     # Minimum pytest-xdist worker count; equal to the Makefile's PYTEST_WORKERS default.
     PYTEST_WORKERS_FLOOR: "4"
   cache:
@@ -276,7 +276,7 @@ verify:
 frontend:
   stage: verify
   # Tag must match the interpreter in .python-version; Node comes from the pinned tarball below.
-  image: python:3.14.10-slim
+  image: python:3.14.11-slim
   timeout: 1 hour
   variables:
     NPM_CONFIG_FUND: "false"
@@ -335,7 +335,7 @@ frontend:
 # advisory databases, no AWS credential.
 sca:
   stage: verify
-  image: python:3.14.10-slim
+  image: python:3.14.11-slim
   timeout: 30 minutes
   variables:
     <<: *frontend_node_variables

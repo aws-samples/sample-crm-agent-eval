@@ -258,7 +258,10 @@ export default defineConfig({
   // No retries: a retry would re-run a mutation whose first attempt may have partly applied.
   retries: 0,
   forbidOnly: true,
-  reporter: [["list"], ["json", { outputFile: "../../../results/e2e-browser.json" }]],
+  // The JSON report is written only when CRM_E2E_JSON_REPORT names its path, so `--list` writes none.
+  reporter: process.env.CRM_E2E_JSON_REPORT
+    ? [["list"], ["json", { outputFile: process.env.CRM_E2E_JSON_REPORT }]]
+    : [["list"]],
   globalSetup: "./fixtures/globalSetup.ts",
   use: {
     ...devices["Desktop Chrome"],

@@ -113,29 +113,6 @@
         "model_id": "openai.gpt-6.1-terra",
         "tier": "subagent"
       },
-      "openai.gpt-6.2-astra": {
-        "assignable_tiers": [
-          "supervisor"
-        ],
-        "context_window_tokens": 1050000,
-        "effort": {
-          "capped_at_when_thinking_disabled": null,
-          "default": "medium",
-          "supported": true,
-          "values": [
-            "none",
-            "low",
-            "medium",
-            "high",
-            "xhigh",
-            "max"
-          ]
-        },
-        "family": "openai",
-        "inference_profile": "global.openai.gpt-6.2-astra",
-        "model_id": "openai.gpt-6.2-astra",
-        "tier": "supervisor"
-      },
       "openai.gpt-6.2-sol": {
         "assignable_tiers": [
           "supervisor"
@@ -157,6 +134,29 @@
         "family": "openai",
         "inference_profile": "global.openai.gpt-6.2-sol",
         "model_id": "openai.gpt-6.2-sol",
+        "tier": "supervisor"
+      },
+      "openai.gpt-6.3-astra": {
+        "assignable_tiers": [
+          "supervisor"
+        ],
+        "context_window_tokens": 1050000,
+        "effort": {
+          "capped_at_when_thinking_disabled": null,
+          "default": "medium",
+          "supported": true,
+          "values": [
+            "none",
+            "low",
+            "medium",
+            "high",
+            "xhigh",
+            "max"
+          ]
+        },
+        "family": "openai",
+        "inference_profile": "global.openai.gpt-6.3-astra",
+        "model_id": "openai.gpt-6.3-astra",
         "tier": "supervisor"
       }
     },
@@ -467,18 +467,18 @@
     },
     {
       "family": "openai",
-      "model": "openai.gpt-6.2-astra",
+      "model": "openai.gpt-6.3-astra",
       "requested": null,
       "resolved_effort": "medium",
-      "resolved_model": "openai.gpt-6.2-astra",
+      "resolved_model": "openai.gpt-6.3-astra",
       "tier": "supervisor"
     },
     {
       "family": "openai",
-      "model": "openai.gpt-6.2-astra",
+      "model": "openai.gpt-6.3-astra",
       "requested": "none",
       "resolved_effort": "none",
-      "resolved_model": "openai.gpt-6.2-astra",
+      "resolved_model": "openai.gpt-6.3-astra",
       "tier": "supervisor"
     },
     {
@@ -531,22 +531,6 @@
     },
     {
       "family": "openai",
-      "model": "openai.gpt-6.2-astra",
-      "requested": null,
-      "resolved_effort": "medium",
-      "resolved_model": "openai.gpt-6.2-astra",
-      "tier": "subagent"
-    },
-    {
-      "family": "openai",
-      "model": "openai.gpt-6.2-astra",
-      "requested": "none",
-      "resolved_effort": "none",
-      "resolved_model": "openai.gpt-6.2-astra",
-      "tier": "subagent"
-    },
-    {
-      "family": "openai",
       "model": "openai.gpt-6.2-sol",
       "requested": null,
       "resolved_effort": "medium",
@@ -559,6 +543,22 @@
       "requested": "none",
       "resolved_effort": "none",
       "resolved_model": "openai.gpt-6.2-sol",
+      "tier": "subagent"
+    },
+    {
+      "family": "openai",
+      "model": "openai.gpt-6.3-astra",
+      "requested": null,
+      "resolved_effort": "medium",
+      "resolved_model": "openai.gpt-6.3-astra",
+      "tier": "subagent"
+    },
+    {
+      "family": "openai",
+      "model": "openai.gpt-6.3-astra",
+      "requested": "none",
+      "resolved_effort": "none",
+      "resolved_model": "openai.gpt-6.3-astra",
       "tier": "subagent"
     },
     {
@@ -611,22 +611,6 @@
     },
     {
       "family": "openai",
-      "model": "openai.gpt-6.2-astra",
-      "requested": null,
-      "resolved_effort": "medium",
-      "resolved_model": "openai.gpt-6.2-astra",
-      "tier": "tool"
-    },
-    {
-      "family": "openai",
-      "model": "openai.gpt-6.2-astra",
-      "requested": "none",
-      "resolved_effort": "none",
-      "resolved_model": "openai.gpt-6.2-astra",
-      "tier": "tool"
-    },
-    {
-      "family": "openai",
       "model": "openai.gpt-6.2-sol",
       "requested": null,
       "resolved_effort": "medium",
@@ -639,6 +623,22 @@
       "requested": "none",
       "resolved_effort": "none",
       "resolved_model": "openai.gpt-6.2-sol",
+      "tier": "tool"
+    },
+    {
+      "family": "openai",
+      "model": "openai.gpt-6.3-astra",
+      "requested": null,
+      "resolved_effort": "medium",
+      "resolved_model": "openai.gpt-6.3-astra",
+      "tier": "tool"
+    },
+    {
+      "family": "openai",
+      "model": "openai.gpt-6.3-astra",
+      "requested": "none",
+      "resolved_effort": "none",
+      "resolved_model": "openai.gpt-6.3-astra",
       "tier": "tool"
     }
   ],

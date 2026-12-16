@@ -56,6 +56,7 @@ RETIRED_INFERENCE_PROFILES: Final[tuple[str, ...]] = (
     "global.openai.gpt-6-sol",
     "global.openai.gpt-6.1-sol",
     "global.openai.gpt-6-astra",
+    "global.openai.gpt-6.2-astra",
 )
 
 _ALLOWED: Final[frozenset[str]] = frozenset({"allowed"})

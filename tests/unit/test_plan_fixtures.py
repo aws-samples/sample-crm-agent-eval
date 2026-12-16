@@ -30,15 +30,15 @@ UNREAD_KEYS = frozenset(
 
 #: sha256 of `json.dumps(build(name), sort_keys=True)` per name.
 EXPECTED_SHA256 = {
-    "compliant": "40f3d457e0935ac05656f13c1ec5a133d9e95397e24ee83b22040825acf429df",
+    "compliant": "37160192744d35ed446412aedde658b39e4e573a57168f0cdf730ee5d79b114a",
     "compliant_gateway_role_known_arn": (
-        "cc00ee686e5b28c72eb66597dfdc70c7afe4be545bbc28cacf2ddc391ef9f7ff"
+        "897b490f132c168ecc6b5bf8ff85a0f7b0378a50b48dc0ff53958b35a6599ff9"
     ),
     "violation_log_group_no_kms": (
-        "ad04c61a58b5bcd642d2251e7ed5eee462ede7a4c59fa4edbf5414509c55b7d8"
+        "bb47e6ea8af328281cc10ab349c79064e8d10411554bb69451d7a36381703e7b"
     ),
     "violation_relay_function_url_buffered": (
-        "83c6f753e53ec9a2324b2f103137830022db9a40c827f08cdd918c270d0b7698"
+        "9b03d4da1b772ada1f3dc78ad1e7f3b0089437fe0ae098bf77f8c59909d8eed2"
     ),
 }
 

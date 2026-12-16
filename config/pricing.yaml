@@ -21,7 +21,7 @@
 # which is priced for them.
 
 schema_version: 2
-price_table_version: "1.4.0"
+price_table_version: "1.5.0"
 provisional: false
 currency: USD
 unit: per_1m_tokens
@@ -44,9 +44,11 @@ sourced_from: >-
   List, so its rates come from its AWS Bedrock model card (model-card-openai-gpt-6-luna.html; Global
   CRIS, short context), read 2026-10-09. GPT-6.1 Terra is also absent from it; its rates come from
   its AWS Bedrock model card (model-card-openai-gpt-6-1-terra.html; Global CRIS, short context),
-  read 2026-10-27. GPT-6.2 Sol and GPT-6.2 Astra rates, standard and long-context, come from their
-  AWS Bedrock model cards (model-card-openai-gpt-6-2-sol.html, model-card-openai-gpt-6-2-astra.html;
-  Global CRIS, Standard tier, 30-minute cache write), read 2026-11-20. The openai tier defaults are
+  read 2026-10-27. GPT-6.2 Sol rates, standard and long-context, come from its AWS Bedrock model
+  card (model-card-openai-gpt-6-2-sol.html; Global CRIS, Standard tier, 30-minute cache write), read
+  2026-11-20. GPT-6.3 Astra rates, standard and long-context, come from its AWS Bedrock model card
+  (model-card-openai-gpt-6-3-astra.html; Global CRIS, Standard tier, 30-minute cache write), read
+  2026-12-14. The openai tier defaults are
   Sol, Terra and Luna; Astra stays priced as a selectable non-default.
   Long-context rates (Haiku 5.5 above 100,000 prompt tokens; GPT-6.1 Terra and GPT-6 Luna above
   272,000) and the geo route multiplier (1.10, Geo/In-region cross-Region inference) from the AWS
@@ -56,7 +58,7 @@ sourced_from: >-
   long-context rates are as provided by the repository owner from the Bedrock pricing page. Sonnet
   5.5 and Opus 5.5 carry no long-context tier.
   Transcribed by hand; see docs/eval-methodology.md.
-sourced_on: "2026-11-20"
+sourced_on: "2026-12-14"
 sourced_by: "repository owner"
 
 # Per-1M-token rates, global route, standard context unless under `long_context`. cache_write is
@@ -83,7 +85,7 @@ models:
       output: 2.50
       cache_write: 0.625
       cache_read: 0.05
-  openai.gpt-6.2-astra:
+  openai.gpt-6.3-astra:
     input: 8.00
     output: 40.00
     cache_write: 10.00

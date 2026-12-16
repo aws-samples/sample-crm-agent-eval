@@ -70,6 +70,23 @@ exist, name user A's tenant as its owner, and expire within the store's TTL. Eve
 module's sessions could have written is deleted in a `finally` and proved absent by re-read. The
 four turns are issued only when the module's share still has room for all of them.
 
+**Check 10 — a selectable openai supervisor calls a tool.** The openai model the matrix declares
+with home tier `supervisor` that no `config/models.yaml` tier assigns
+(:func:`selectable_supervisor_model`) runs the supervisor tier of a wire tuning. A third user,
+whose tenant is seeded and whose book holds one seeded account, asks for that account by id
+(:data:`SELECTABLE_SUPERVISOR_TOOL`, a supervisor direct tool). :data:`SELECTABLE_RESOLVED_CHECK`
+passes when the `completed` frame's supervisor `resolved_tiers` entry names that model.
+:data:`SELECTABLE_TOOL_CHECK` passes when a `tool_call` frame names the tool and the account id, a
+`completed` frame arrived, and a `tool_result` frame's account equals the row the deployed
+`get_account` action Lambda (the app role) returns for the same user's forwarded claims. With no
+such model in the matrix both rows `defer` (:data:`SELECTABLE_ABSENT_REASON`) and no turn is sent.
+When the turn ends in a throttled `model_failure` error frame (:func:`is_throttled_turn`) and the
+account's Service Quotas value for the model's global cross-region tokens-per-minute quota
+(:func:`global_tpm_quota_name`) reads 0, both rows `defer` (:data:`SELECTABLE_QUOTA_ZERO_REASON`)
+naming the quota and its value; a throttled turn under a non-zero quota, or a quota lookup that
+fails, fails both rows. The turn is issued after check 7, so check 9's log assertion covers its
+session.
+
 Runtime-role Bedrock IAM is checked by `scripts/smoke/runtime_bedrock_iam.py`, not here.
 
 Every live turn sends its session's recorded-frame count as `resume_from`
@@ -111,11 +128,12 @@ from scripts.smoke.history_cleanup import (
     LiveHistoryItems,
     delete_session_history,
 )
+from scripts.smoke.lambda_actions import seeded_in_scope_account_id
 
 from agents.conversation_history import DEFAULT_TTL_SECONDS, HISTORY_ITEM_ATTRIBUTES
 from crm.store.keys import history_key
 from crm.toolspec.page_context import ROUTE_MAX_LENGTH
-from providers.capabilities import CapabilityMatrix, load_capability_matrix
+from providers.capabilities import CapabilityMatrix, Family, load_capability_matrix
 from providers.tier_tuning import WIRE_SCHEMA_VERSION
 
 LAYER = 5
@@ -165,7 +183,7 @@ ATTRIBUTION_ROW_SUFFIX: Final[str] = ":attribution"
 #: Post-deploy model-backed turns, split between the modules that spend them.
 MODEL_TURN_ENVELOPE: Final[int] = 20
 MODEL_TURN_ALLOTMENTS: Final[Mapping[str, int]] = {
-    "three_tier_chat": 12,
+    "three_tier_chat": 13,
     "mcp_chat_gateway": 2,
     "agents": 1,
     "chat_resume": 3,
@@ -245,6 +263,69 @@ def history_fact_prompt(code_word: str) -> str:
 def history_code_word() -> str:
     """A run-unique code word for check 9; it occurs in no prompt but turn A's."""
     return f"zq{_suffix()[:12]}"
+
+
+#: Check 10's family, tool, row names and the defer reason when the matrix has no such model.
+SELECTABLE_FAMILY: Final[Family] = "openai"
+SELECTABLE_SUPERVISOR_TOOL: Final[str] = "get_account"
+SELECTABLE_RESOLVED_CHECK: Final[str] = "selectable_supervisor_resolved:openai"
+SELECTABLE_TOOL_CHECK: Final[str] = "selectable_supervisor_tool_call_returns_app_role_row:openai"
+SELECTABLE_ABSENT_REASON: Final[str] = "no_selectable_supervisor_model_in_matrix"
+SELECTABLE_QUOTA_ZERO_REASON: Final[str] = "selectable_supervisor_model_quota_zero"
+
+#: Service Quotas service code and quota-name prefix of a model's global cross-region TPM quota.
+BEDROCK_QUOTA_SERVICE_CODE: Final[str] = "bedrock"
+GLOBAL_TPM_QUOTA_PREFIX: Final[str] = "Global cross-region model inference tokens per minute for "
+
+#: How a throttled model call reaches a `model_failure` error frame: the vendor SDK's exhausted
+#: 429 rendering, or a Bedrock throttle exception type leading the message.
+_THROTTLED_STATUS_MARKER: Final[str] = "APIStatusError(status=429)"
+_THROTTLE_MESSAGE_PREFIXES: Final[tuple[str, ...]] = (
+    "ThrottlingException",
+    "TooManyRequestsException",
+    "ServiceQuotaExceededException",
+)
+
+
+def global_tpm_quota_name(model_id: str) -> str:
+    """The Service Quotas name of `model_id`'s global cross-region tokens-per-minute quota.
+
+    The display name is the model id after its family prefix, with the leading `gpt-<version>`
+    upper-cased and each later segment capitalised: `openai.gpt-6.3-astra` -> `GPT-6.3 Astra`.
+    """
+    stem = model_id.split(".", 1)[1] if "." in model_id else model_id
+    head, version, *rest = stem.split("-")
+    display = " ".join([f"{head.upper()}-{version}", *(part.capitalize() for part in rest)])
+    return f"{GLOBAL_TPM_QUOTA_PREFIX}{display}"
+
+
+def selectable_supervisor_model(matrix: CapabilityMatrix | None = None) -> str | None:
+    """The first-sorted :data:`SELECTABLE_FAMILY` model with home tier `supervisor` that no tier
+    assigns, or `None` when the matrix declares none."""
+    loaded = matrix if matrix is not None else load_capability_matrix()
+    family = SELECTABLE_FAMILY
+    assigned = {a.model_id for a in loaded.tiers.get(family, {}).values()}
+    candidates = sorted(
+        model.model_id
+        for model in loaded.models.values()
+        if model.family == family and model.tier == "supervisor" and model.model_id not in assigned
+    )
+    return candidates[0] if candidates else None
+
+
+def selectable_supervisor_tuning(model: str) -> dict[str, Any]:
+    """Check 10's wire tuning: every tier on :data:`SELECTABLE_FAMILY`, `model` on the supervisor."""
+    block = tuning_block(dict.fromkeys(_TIERS, SELECTABLE_FAMILY))
+    block["tiers"]["supervisor"]["model"] = model
+    return block
+
+
+def selectable_supervisor_prompt(account_id: str) -> str:
+    """Check 10's prompt, naming the tool and the seeded account it must read."""
+    return (
+        f"Use the {SELECTABLE_SUPERVISOR_TOOL} tool to look up the account with account_id "
+        f"'{account_id}', then tell me that account's name."
+    )
 
 
 #: Check 7's prompt; the turn is refused before any model call.
@@ -412,7 +493,8 @@ class TurnResult:
     `status` is the HTTP status the relay returned (200 for a streamed turn; 400 for a session
     collision). On a non-2xx, `message` is the text of the relay's pre-stream rejection body
     `{"message": <text>}` (`rejectBeforeStream` in `src/relay/src/index.ts`) and `raw_body` is that
-    body as received.
+    body as received. `tool_calls` and `tool_results` are the streamed `tool_call` and
+    `tool_result` frames, in arrival order.
     """
 
     status: int
@@ -422,6 +504,8 @@ class TurnResult:
     completed: Mapping[str, Any] | None = None
     error: Mapping[str, Any] | None = None
     raw_body: str = ""
+    tool_calls: tuple[Mapping[str, Any], ...] = ()
+    tool_results: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,6 +634,8 @@ def _live_run_turn(
             answer = ""
             completed: Mapping[str, Any] | None = None
             error: Mapping[str, Any] | None = None
+            tool_calls: list[Mapping[str, Any]] = []
+            tool_results: list[Mapping[str, Any]] = []
             for event in parse_sse_bytes(iter(lambda: response.read1(65536), b"")):
                 try:
                     parsed = json.loads(event.data)
@@ -562,12 +648,18 @@ def _live_run_turn(
                     completed = parsed
                 elif kind == "error":
                     error = parsed
+                elif kind == "tool_call":
+                    tool_calls.append(parsed)
+                elif kind == "tool_result":
+                    tool_results.append(parsed)
             return TurnResult(
                 status=response.status,
                 kinds=tuple(kinds),
                 answer=answer,
                 completed=completed,
                 error=error,
+                tool_calls=tuple(tool_calls),
+                tool_results=tuple(tool_results),
             )
     except urllib.error.HTTPError as exc:
         raw = exc.read()
@@ -1431,6 +1523,271 @@ def evaluate_page_context_refusal(
     )
 
 
+def _account_of(tool_output: object) -> Mapping[str, Any] | None:
+    """The `account` record of a `get_account` result, flat or under its `body`."""
+    if not isinstance(tool_output, Mapping):
+        return None
+    body = tool_output.get("body", tool_output)
+    account = body.get("account") if isinstance(body, Mapping) else None
+    return account if isinstance(account, Mapping) else None
+
+
+def _canonical(record: Mapping[str, Any]) -> str:
+    """`record` as sorted-key JSON, so two decoded copies of one row compare equal."""
+    return json.dumps(record, sort_keys=True, default=str)
+
+
+def selectable_supervisor_deferred() -> list[CheckResult]:
+    """Check 10's rows when the matrix declares no selectable supervisor model."""
+    detail = (
+        f"config/model_capabilities.yaml declares no {SELECTABLE_FAMILY} model with home tier "
+        "supervisor that no config/models.yaml tier assigns; no turn was sent"
+    )
+    return [
+        CheckResult(
+            resource=RESOURCE_CLASS,
+            check=check,
+            status=DEFER,
+            detail=detail,
+            defer_reason=SELECTABLE_ABSENT_REASON,
+        )
+        for check in (SELECTABLE_RESOLVED_CHECK, SELECTABLE_TOOL_CHECK)
+    ]
+
+
+def is_throttled_turn(result: TurnResult) -> bool:
+    """Whether the turn ended in a `model_failure` error frame for a throttled model call."""
+    error = result.error or {}
+    message = str(error.get("error_message") or "")
+    return (
+        result.completed is None
+        and error.get("error_kind") == "model_failure"
+        and (_THROTTLED_STATUS_MARKER in message or message.startswith(_THROTTLE_MESSAGE_PREFIXES))
+    )
+
+
+def evaluate_selectable_quota(
+    result: TurnResult,
+    *,
+    model: str,
+    quota_name: str,
+    quota_value: float | None,
+    quota_error: str = "",
+) -> list[CheckResult]:
+    """Check 10's rows for a throttled turn: `defer` only when the quota read is exactly 0.
+
+    `quota_value` is `None` when the lookup failed with `quota_error`; that, or any non-zero value,
+    fails both rows.
+    """
+    error = result.error or {}
+    observed = (
+        f"{model} supervisor turn throttled (status={result.status} "
+        f"error_kind={error.get('error_kind')!r} error_message={error.get('error_message')!r})"
+    )
+    deferred = quota_value == 0
+    if quota_value is None:
+        reason = f"the quota lookup for {quota_name!r} failed: {quota_error}"
+    elif deferred:
+        reason = f"account quota {quota_name!r} = {quota_value}"
+    else:
+        reason = (
+            f"account quota {quota_name!r} = {quota_value} is non-zero, so the throttle is real"
+        )
+    return [
+        CheckResult(
+            resource=RESOURCE_CLASS,
+            check=check,
+            status=DEFER if deferred else "fail",
+            detail=f"{observed}; {reason}",
+            defer_reason=SELECTABLE_QUOTA_ZERO_REASON if deferred else "",
+        )
+        for check in (SELECTABLE_RESOLVED_CHECK, SELECTABLE_TOOL_CHECK)
+    ]
+
+
+def evaluate_selectable_supervisor_turn(
+    result: TurnResult,
+    *,
+    model: str,
+    account_id: str,
+    app_role_record: Mapping[str, Any] | None,
+    app_role_error: str = "",
+) -> list[CheckResult]:
+    """Check 10: the turn ran `model` as supervisor and its tool result is the app role's row.
+
+    `app_role_record` is the account the `get_account` action Lambda returned for the same user,
+    or `None` when that read failed with `app_role_error`.
+    """
+    frame = result.completed
+    resolved = frame.get("resolved_tiers") if frame is not None else None
+    supervisor = next(
+        (
+            entry
+            for entry in (resolved if isinstance(resolved, list) else [])
+            if isinstance(entry, Mapping) and entry.get("tier") == "supervisor"
+        ),
+        None,
+    )
+    got = (supervisor.get("family"), supervisor.get("model_id")) if supervisor is not None else None
+    resolved_ok = got == (SELECTABLE_FAMILY, model)
+    rows = [
+        CheckResult(
+            resource=RESOURCE_CLASS,
+            check=SELECTABLE_RESOLVED_CHECK,
+            status="pass" if resolved_ok else "fail",
+            detail=(
+                f"supervisor resolved (family, model_id)={got!r}, requested "
+                f"{(SELECTABLE_FAMILY, model)!r} (status={result.status} "
+                f"kinds={list(result.kinds)})"
+            ),
+        )
+    ]
+    calls = [
+        call
+        for call in result.tool_calls
+        if call.get("tool_name") == SELECTABLE_SUPERVISOR_TOOL
+        and isinstance(call.get("tool_input"), Mapping)
+        and call["tool_input"].get("account_id") == account_id
+    ]
+    returned = [
+        account
+        for account in (_account_of(r.get("tool_output")) for r in result.tool_results)
+        if account is not None
+    ]
+    completed_ok = result.status == 200 and frame is not None
+    if app_role_record is None:
+        reason = f"the app-role read of the account failed: {app_role_error or 'no record'}"
+    elif app_role_record.get("account_id") != account_id:
+        reason = f"the app-role read returned account {app_role_record.get('account_id')!r}"
+    elif not calls:
+        reason = (
+            f"no tool_call frame named {SELECTABLE_SUPERVISOR_TOOL} with account_id "
+            f"{account_id!r}; tool calls seen: "
+            f"{[(c.get('tool_name'), c.get('tool_input')) for c in result.tool_calls]}"
+        )
+    elif not completed_ok:
+        reason = "the turn produced no completed frame"
+    elif not any(_canonical(a) == _canonical(app_role_record) for a in returned):
+        reason = (
+            f"no tool_result account equals the app-role row; returned account ids "
+            f"{[a.get('account_id') for a in returned]}"
+        )
+    else:
+        reason = ""
+    rows.append(
+        CheckResult(
+            resource=RESOURCE_CLASS,
+            check=SELECTABLE_TOOL_CHECK,
+            status="fail" if reason else "pass",
+            detail=(
+                f"{model} supervisor, {SELECTABLE_SUPERVISOR_TOOL}({account_id!r}): "
+                + (
+                    reason
+                    or "tool_call frame, completed frame, and the tool_result account equals the "
+                    "row the get_account action Lambda returns"
+                )
+            ),
+        )
+    )
+    return rows
+
+
+#: `(ctx, token, account_id) -> account | None`. Live default invokes the `get_account` Lambda.
+AccountReader = Callable[[SmokeContext, str, str], "Mapping[str, Any] | None"]
+#: `(provisioner) -> None`. Seeds the provisioner's tenant. Live default seeds the fixture corpus.
+TenantSeeder = Callable[[Any], None]
+#: `(ctx, quota_name) -> value`. Live default reads Service Quotas; raises when not exactly one match.
+QuotaLookup = Callable[[SmokeContext, str], float]
+
+
+def _live_quota_value(ctx: SmokeContext, quota_name: str) -> float:
+    """The applied value of the one Bedrock quota named `quota_name`, read from Service Quotas."""
+    client = ctx.client("service-quotas")
+    request: dict[str, Any] = {"ServiceCode": BEDROCK_QUOTA_SERVICE_CODE}
+    values: list[float] = []
+    while True:
+        response = client.list_service_quotas(**request)
+        values.extend(
+            float(quota["Value"])
+            for quota in response.get("Quotas", [])
+            if quota.get("QuotaName") == quota_name
+        )
+        token = response.get("NextToken")
+        if not token:
+            break
+        request["NextToken"] = token
+    if len(values) != 1:
+        raise RuntimeError(f"expected one {quota_name!r} quota, found {len(values)}")
+    return values[0]
+
+
+def _live_app_role_account(
+    ctx: SmokeContext, token: str, account_id: str
+) -> Mapping[str, Any] | None:
+    """`account_id`'s row as the deployed `get_account` action Lambda returns it to `token`'s user.
+
+    The event carries the token's verified claims on the agent identity channel, as the Runtime
+    forwards them. A `FunctionError` or a non-200 body raises.
+    """
+    from scripts.smoke.lambda_actions import function_name_for
+    from scripts.smoke_agent_stream import token_claims
+
+    from crm.envelope import (
+        AGENT_IDENTITY_KEY,
+        AGENT_PRINCIPAL_TYPE_KEY,
+        CLAIM_BOOK,
+        CLAIM_FULL_VISIBILITY,
+        CLAIM_REP_ID,
+        CLAIM_TENANT,
+    )
+    from crm.toolspec.definitions import ALL_TOOLS
+
+    claims = token_claims(ctx, token)
+    forwarded = {
+        key: claims[key]
+        for key in (CLAIM_REP_ID, CLAIM_TENANT, CLAIM_BOOK, CLAIM_FULL_VISIBILITY)
+        if key in claims
+    }
+    event = {
+        "account_id": account_id,
+        AGENT_IDENTITY_KEY: {
+            "claims": forwarded,
+            "session_id": "smoke-selectable-supervisor",
+            AGENT_PRINCIPAL_TYPE_KEY: "user",
+        },
+    }
+    tool = next(t for t in ALL_TOOLS if t.name == SELECTABLE_SUPERVISOR_TOOL)
+    response = ctx.client("lambda").invoke(
+        FunctionName=function_name_for(tool),
+        InvocationType="RequestResponse",
+        Payload=json.dumps(event).encode("utf-8"),
+    )
+    raw = response["Payload"].read()
+    if response.get("FunctionError"):
+        raise RuntimeError(f"get_account FunctionError={response['FunctionError']}")
+    payload = json.loads(raw)
+    if not isinstance(payload, Mapping) or payload.get("statusCode") != 200:
+        status = payload.get("statusCode") if isinstance(payload, Mapping) else None
+        raise RuntimeError(f"get_account returned statusCode={status!r}")
+    return _account_of(payload)
+
+
+def _live_seed_tenant(provisioner: Any) -> None:
+    """Seed the fixture corpus beneath `provisioner`'s disposable tenant."""
+    from eval.tenancy import seed_tenant
+
+    seed_tenant(provisioner.store(), tenant=provisioner.tenant())
+
+
+def _selectable_provisioner(ctx: SmokeContext) -> Any:
+    """A disposable-user provisioner whose book holds its tenant's first seeded account."""
+    from scripts.smoke_agent_stream import LiveStreamPrincipalProvisioner
+
+    return LiveStreamPrincipalProvisioner(
+        ctx, book_for_tenant=lambda tenant: (seeded_in_scope_account_id(tenant),)
+    )
+
+
 def checks(
     ctx: SmokeContext,
     *,
@@ -1441,8 +1798,12 @@ def checks(
     sleeper: Callable[[float], None] | None = None,
     history_items: HistoryItemsFactory | None = None,
     runtime_logs: RuntimeLogLookup | None = None,
+    selectable_provisioner_factory: ProvisionerFactory | None = None,
+    tenant_seeder: TenantSeeder | None = None,
+    account_reader: AccountReader | None = None,
+    quota_lookup: QuotaLookup | None = None,
 ) -> Iterable[CheckResult]:
-    """Provision users, drive the live turns of checks 1-9, assert, and clean up in a `finally`.
+    """Provision users, drive the live turns of checks 1-10, assert, and clean up in a `finally`.
 
     Every session id a token is sent with is recorded, and each provisioned user's history items
     for those sessions are deleted before the users are removed.
@@ -1619,6 +1980,64 @@ def checks(
             )
             yield evaluate_page_context_refusal(check, refusal, marker=marker, control=probe)
 
+        # --- Check 10: a selectable openai supervisor calls a tool and returns the app role's row ---
+        selectable = selectable_supervisor_model()
+        if selectable is None:
+            yield from selectable_supervisor_deferred()
+        else:
+            if not budget.spend("selectable-supervisor turn"):
+                yield budget_refused(budget, "selectable-supervisor turn")
+                return
+            make_selectable = (
+                selectable_provisioner_factory
+                if selectable_provisioner_factory is not None
+                else _selectable_provisioner
+            )
+            prov_c = make_selectable(ctx)
+            provisioners.append(prov_c)
+            token_c = prov_c.provision()
+            tokens[id(prov_c)] = token_c
+            (tenant_seeder if tenant_seeder is not None else _live_seed_tenant)(prov_c)
+            account_id = seeded_in_scope_account_id(str(prov_c.tenant()))
+            selectable_turn = turn(
+                ctx,
+                token_c,
+                f"t3-select-{_suffix()}",
+                selectable_supervisor_prompt(account_id),
+                selectable_supervisor_tuning(selectable),
+            )
+            if is_throttled_turn(selectable_turn):
+                quota_name = global_tpm_quota_name(selectable)
+                read_quota = quota_lookup if quota_lookup is not None else _live_quota_value
+                quota_value: float | None = None
+                quota_error = ""
+                try:
+                    quota_value = read_quota(ctx, quota_name)
+                except Exception as exc:  # noqa: BLE001 - surfaced as a failing check
+                    quota_error = exception_detail(exc)
+                yield from evaluate_selectable_quota(
+                    selectable_turn,
+                    model=selectable,
+                    quota_name=quota_name,
+                    quota_value=quota_value,
+                    quota_error=quota_error,
+                )
+            else:
+                read = account_reader if account_reader is not None else _live_app_role_account
+                app_role_record: Mapping[str, Any] | None = None
+                app_role_error = ""
+                try:
+                    app_role_record = read(ctx, token_c, account_id)
+                except Exception as exc:  # noqa: BLE001 - surfaced as a failing check
+                    app_role_error = exception_detail(exc)
+                yield from evaluate_selectable_supervisor_turn(
+                    selectable_turn,
+                    model=selectable,
+                    account_id=account_id,
+                    app_role_record=app_role_record,
+                    app_role_error=app_role_error,
+                )
+
         # --- Check 8: a same-session follow-up reads back the latest-message cache point ---
         if budget.allotment - len(budget.used) < CACHE_HISTORY_TURNS:
             yield budget_refused(budget, "cache-history turns")
@@ -1738,6 +2157,7 @@ def expected_check_count(_ctx: SmokeContext) -> ExpectedCheckCount:
         "page-context route refusals": len(refused_routes("m")),
         "latest-message caching": 1,
         "history recall, omitted-resume recall, logs and history item": 4,
+        "selectable supervisor resolved and tool call": 2,
         "model-backed turn count": 1,
         "history items deleted": 1,
     }
@@ -1801,7 +2221,7 @@ def _suffix() -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Entry point. Live path provisions users and drives checks 1-9."""
+    """Entry point. Live path provisions users and drives checks 1-10."""
     return run_main(
         argv,
         layer=LAYER,

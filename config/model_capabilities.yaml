@@ -152,23 +152,24 @@ models:
       launched: "2026-10-07"
       eol_no_sooner_than: "2027-10-07"
 
-  openai.gpt-6.2-astra:
+  openai.gpt-6.3-astra:
     family: openai
     tier: supervisor
-    inference_profile: global.openai.gpt-6.2-astra
+    inference_profile: global.openai.gpt-6.3-astra
     api_path: responses
-    # Context window and output limit from the GPT-6.2 Astra model card, read 2026-11-20.
+    # Context window and output limit from the GPT-6.3 Astra model card, read 2026-12-14.
     context_window_tokens: 1050000
-    max_output_tokens: 128000
+    max_output_tokens: 130000
     effort:
       supported: true
-      # INFERRED. No AWS source lists GPT-6.2 Astra's effort levels or default; both are carried
-      # over from GPT-6 Astra, GPT-6 Sol/Luna and GPT-5.6. The path is inferred to be
-      # reasoning.effort.
+      # INFERRED. No AWS source lists GPT-6.3 Astra's effort levels or default; both are carried
+      # over from GPT-6.2 Astra, GPT-6 Astra, GPT-6 Sol/Luna and GPT-5.6. The path is inferred to
+      # be reasoning.effort.
       values: [none, low, medium, high, xhigh, max]
       default: medium
       confidence: inferred
-    # INFERRED from GPT-6.2 Sol; the GPT-6.2 Astra model card gives no checkpoint minimum.
+    # INFERRED, carried from GPT-6.2 Astra; the GPT-6.3 Astra model card gives no checkpoint
+    # minimum.
     prompt_cache_min_checkpoint_tokens: 1024
 
   openai.gpt-6.2-sol:
@@ -245,14 +246,14 @@ provenance:
     5.5 (tool). Claude Opus 5.5 stays in the matrix as a selectable, non-default anthropic model;
     its `tier` is its home tier, and no tier in config/models.yaml assigns it. The openai tier
     defaults are GPT-6.2 Sol (supervisor), GPT-6.1 Terra (subagent) and GPT-6 Luna
-    (tool). GPT-6.2 Astra likewise stays a selectable, non-default openai model; its `tier`
+    (tool). GPT-6.3 Astra likewise stays a selectable, non-default openai model; its `tier`
     is its home tier, and no tier in config/models.yaml assigns it. global.openai.gpt-6.1-terra
     was not part of the 2026-10-09 check above; a live call reached it on 2026-10-27.
     GPT-6.2 Sol and GPT-6.2 Astra replaced GPT-6.1 Sol and GPT-6 Astra on 2026-11-20, after a
-    live check that day in the region named above found openai.gpt-6.2-sol and
-    openai.gpt-6.2-astra ACTIVE with ACTIVE
+    live check that day in the region named above found both models ACTIVE with ACTIVE
     `global.` inference profiles, and one Responses API call through each `global.` profile
-    returned `completed`.
+    returned `completed`. GPT-6.3 Astra replaced GPT-6.2 Astra on 2026-12-14; its context window,
+    output limit and Global CRIS profile come from its AWS Bedrock model card, read that day.
   sources:
     - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-opus-5-5.html
     - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-anthropic-claude-sonnet-5-5.html
@@ -260,7 +261,7 @@ provenance:
     - https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-adaptive-thinking.html
     - https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
     - https://docs.aws.amazon.com/bedrock/latest/userguide/claude-messages-thinking-block-binding.html
-    - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-astra.html
+    - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-3-astra.html
     - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-2-sol.html
     - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-1-terra.html
     - https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-openai-gpt-6-luna.html

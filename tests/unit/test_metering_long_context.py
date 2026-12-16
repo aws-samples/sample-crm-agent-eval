@@ -36,7 +36,7 @@ TIERED: list[tuple[str, Family, int, tuple[float, ...], tuple[float, ...]]] = [
     ),
     ("openai.gpt-6-luna", "openai", 272_000, (0.10, 0.50, 0.125, 0.01), (0.20, 0.75, 0.25, 0.02)),
     (
-        "openai.gpt-6.2-astra",
+        "openai.gpt-6.3-astra",
         "openai",
         272_000,
         (8.00, 40.00, 10.00, 0.40),
